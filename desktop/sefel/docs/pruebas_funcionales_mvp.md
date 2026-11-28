@@ -1,6 +1,6 @@
 # Pruebas funcionales y de seguridad — SEFEL Desktop MVP
 
-**Versión:** 1.0.3  
+**Versión:** 1.0.12  
 **Alcance:** login por roles, recursos HU-01/02, precios e historial HU-03/04 y APU/presupuesto HU-05/06.  
 **Nota:** completar los campos de resultado y evidencia durante la ejecución. Este documento no declara pruebas como aprobadas antes de ejecutarlas.
 
@@ -54,10 +54,11 @@ La aplicación asigna el siguiente correlativo disponible para ese tipo. El prec
 - **Procedimiento:**
   1. Abrir **Precios e historial**.
   2. Seleccionar un recurso.
-  3. Ingresar un nuevo precio, por ejemplo `$0,10`; comprobar que no se pueda dejar en `0,00`.
-  4. Pulsar **Guardar precio**.
-  5. Pulsar **Ver historial**.
-- **Resultado esperado:** El precio vigente refleja el nuevo valor (mínimo `$0,10`). El historial muestra valores anterior y nuevo, fecha, usuario y origen MANUAL.
+  3. Ingresar `0,00` y pulsar **Guardar precio**.
+  4. Confirmar el mensaje de validación; comprobar que el precio vigente y el historial no cambiaron.
+  5. Ingresar un precio válido, por ejemplo `$0,10`, y volver a pulsar **Guardar precio**.
+  6. Pulsar **Ver historial**.
+- **Resultado esperado:** `0,00` se rechaza sin cambiar el recurso ni insertar historial. Con un valor válido, el precio vigente se actualiza y el historial muestra anterior/nuevo, fecha, usuario y origen MANUAL.
 - **Resultado obtenido:** ____________________
 - **Evidencia:** ____________________
 - **Estado:** Pendiente / Aprobada / Rechazada
@@ -73,7 +74,7 @@ La aplicación asigna el siguiente correlativo disponible para ese tipo. El prec
   4. Ingresar cantidad presupuestada y porcentaje de utilidad.
   5. Pulsar **Calcular** y comprobar el total: costo unitario neto × cantidad × (1 + utilidad/100).
   6. Pulsar **Guardar presupuesto**.
-  7. Opcionalmente pulsar **Exportar CSV** y abrir el archivo.
+  7. Opcionalmente pulsar **Exportar Excel/CSV**, elegir formato y abrir el archivo.
 - **Resultado esperado:** El total mostrado coincide con el cálculo; el presupuesto, APU, detalle y partida se guardan; la exportación incluye las líneas y totales.
 - **Resultado obtenido:** ____________________
 - **Evidencia:** ____________________
@@ -133,7 +134,7 @@ La aplicación asigna el siguiente correlativo disponible para ese tipo. El prec
 
 - **Objetivo:** Retirar un recurso sin romper el historial de precios ni presupuestos existentes.
 - **Precondiciones:** Sesión iniciada como Encargado de Presupuestos; existe un recurso seleccionado.
-- **Procedimiento:** En **Recursos**, seleccionar la fila, pulsar **Retirar recurso del catálogo** y confirmar.
+- **Procedimiento:** En **Recursos**, seleccionar una o más filas, pulsar **Retirar recursos seleccionados** y confirmar.
 - **Resultado esperado:** El recurso deja de aparecer en el catálogo activo y en las listas para nuevos APU. Sus registros de historial y presupuestos guardados se conservan.
 - **Resultado obtenido:** ____________________
 - **Evidencia:** ____________________
@@ -143,7 +144,7 @@ La aplicación asigna el siguiente correlativo disponible para ese tipo. El prec
 
 - **Objetivo:** Corregir la composición del APU antes de guardar el presupuesto.
 - **Precondiciones:** Sesión iniciada como Encargado; se agregó al menos un recurso al APU en edición.
-- **Procedimiento:** Seleccionar una línea y pulsar **Quitar recurso seleccionado del APU**.
+- **Procedimiento:** Seleccionar una o más líneas y pulsar **Quitar recursos seleccionados del APU**.
 - **Resultado esperado:** La línea se quita del APU en edición y se recalculan el costo unitario y el total. El recurso sigue existiendo en el catálogo.
 - **Resultado obtenido:** ____________________
 - **Evidencia:** ____________________
@@ -153,8 +154,48 @@ La aplicación asigna el siguiente correlativo disponible para ese tipo. El prec
 
 - **Objetivo:** Eliminar un presupuesto guardado y limpiar su APU cuando ya no tenga referencias.
 - **Precondiciones:** Sesión iniciada como Encargado; existe al menos un presupuesto guardado.
-- **Procedimiento:** En **Presupuestos guardados**, seleccionar una fila, pulsar **Eliminar presupuesto y su APU** y confirmar.
+- **Procedimiento:** En **Presupuestos guardados**, seleccionar una o más filas, pulsar **Eliminar presupuestos seleccionados y sus APU** y confirmar.
 - **Resultado esperado:** Se elimina el presupuesto y sus partidas. Su APU se elimina solo si no está referenciado por otra partida. Los recursos e historiales no se borran.
+- **Resultado obtenido:** ____________________
+- **Evidencia:** ____________________
+- **Estado:** Pendiente / Aprobada / Rechazada
+
+## Prueba-Funcional-010 — Retirar varios recursos
+
+- **Objetivo:** Retirar varios recursos del catálogo activo en una sola operación.
+- **Precondiciones:** Sesión iniciada como Encargado; existen al menos dos recursos activos.
+- **Procedimiento:** Seleccionar varias filas con Ctrl/Shift, pulsar **Retirar recursos seleccionados** y confirmar.
+- **Resultado esperado:** Todos los seleccionados dejan el catálogo activo; los no seleccionados siguen visibles. Se conserva historial y uso en presupuestos anteriores. Si la operación falla, no se retira ninguno.
+- **Resultado obtenido:** ____________________
+- **Evidencia:** ____________________
+- **Estado:** Pendiente / Aprobada / Rechazada
+
+## Prueba-Funcional-011 — Quitar varias líneas de un APU en edición
+
+- **Objetivo:** Quitar más de una línea de un APU sin eliminar recursos del catálogo.
+- **Precondiciones:** Sesión iniciada como Encargado; el APU en edición tiene al menos dos líneas.
+- **Procedimiento:** Seleccionar varias filas con Ctrl/Shift y pulsar **Quitar recursos seleccionados del APU**.
+- **Resultado esperado:** Se quitan solo esas filas y se recalculan subtotales; los recursos permanecen activos.
+- **Resultado obtenido:** ____________________
+- **Evidencia:** ____________________
+- **Estado:** Pendiente / Aprobada / Rechazada
+
+## Prueba-Funcional-012 — Eliminar varios presupuestos guardados
+
+- **Objetivo:** Eliminar varios presupuestos y limpiar solo los APU sin referencias restantes.
+- **Precondiciones:** Sesión iniciada como Encargado; existen varios presupuestos guardados.
+- **Procedimiento:** Seleccionar varias filas con Ctrl/Shift, pulsar **Eliminar presupuestos seleccionados y sus APU** y confirmar.
+- **Resultado esperado:** Se eliminan los presupuestos y partidas seleccionados en una transacción. Un APU compartido con otro presupuesto se conserva. Si falla la transacción no queda una eliminación parcial.
+- **Resultado obtenido:** ____________________
+- **Evidencia:** ____________________
+- **Estado:** Pendiente / Aprobada / Rechazada
+
+## Prueba-Funcional-013 — Exportar CSV UTF-8 y Excel XLSX
+
+- **Objetivo:** Comprobar que ambos formatos conservan tildes y contienen cantidades y totales.
+- **Precondiciones:** Existe un APU con descripción que incluya tildes y un presupuesto calculado.
+- **Procedimiento:** Exportar una vez a CSV UTF-8 y otra a XLSX; abrir ambos archivos en Excel o LibreOffice.
+- **Resultado esperado:** CSV tiene marca BOM y muestra texto legible; XLSX abre sin advertencias y contiene cabeceras, líneas, cantidad, utilidad y total.
 - **Resultado obtenido:** ____________________
 - **Evidencia:** ____________________
 - **Estado:** Pendiente / Aprobada / Rechazada

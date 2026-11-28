@@ -5,6 +5,7 @@
 #include <QDoubleSpinBox>
 #include <QFileDialog>
 #include <QFile>
+#include <QFileInfo>
 #include <QHeaderView>
 #include <QInputDialog>
 #include <QLabel>
@@ -13,7 +14,9 @@
 #include <QPushButton>
 #include <QSqlError>
 #include <QSqlQuery>
+#include <QSet>
 #include <QSignalBlocker>
+#include <QSaveFile>
 #include <QTextStream>
 #include <QStringConverter>
 #include <QTabWidget>
@@ -23,6 +26,7 @@
 #include <QTableWidget>
 #include <QTableWidgetItem>
 #include <QList>
+#include <QVector>
 
 namespace {
 constexpr const char *kColorRed = "#C62828";
@@ -63,6 +67,21 @@ const QString kAppStyleSheet = QString(R"(
 void setAccentButton(QPushButton *button) {
     button->setStyleSheet(QString("background-color:%1;color:%2;border:1px solid %1;")
                               .arg(kColorRed, kColorWhite));
+}
+
+QList<int> selectedIds(QTableWidget *table, int idColumn) {
+    QList<int> ids;
+    QSet<int> unique;
+    for (const QModelIndex &index : table->selectionModel()->selectedRows(idColumn)) {
+        const auto *item = table->item(index.row(), idColumn);
+        if (!item) continue;
+        const int id = item->text().toInt();
+        if (id > 0 && !unique.contains(id)) {
+            unique.insert(id);
+            ids.append(id);
+        }
+    }
+    return ids;
 }
 } // namespace
 
@@ -105,6 +124,7 @@ static QTableWidget *makeTable(QWidget *parent, const QStringList &headers) {
     table->setHorizontalHeaderLabels(headers);
     table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
     table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    table->setSelectionMode(QAbstractItemView::ExtendedSelection);
     table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     table->setAlternatingRowColors(true);
     return table;
@@ -200,7 +220,7 @@ void MainWindow::buildResourcesTab() {
     form->addRow("Nuevo recurso", row); layout->addLayout(form);
     auto *actions = new QHBoxLayout;
     auto *add = new QPushButton("Registrar recurso");
-    auto *remove = new QPushButton("Retirar recurso del catálogo");
+    auto *remove = new QPushButton("Retirar recursos seleccionados");
     actions->addStretch(); actions->addWidget(remove); actions->addWidget(add); layout->addLayout(actions);
     setAccentButton(add);
     add->setEnabled(m_canEdit); remove->setEnabled(m_canEdit); m_code->setEnabled(m_canEdit); m_description->setEnabled(m_canEdit); m_unit->setEnabled(m_canEdit); m_type->setEnabled(m_canEdit); m_initialPrice->setEnabled(m_canEdit);
@@ -225,7 +245,7 @@ void MainWindow::buildPricesTab() {
     intro->setWordWrap(true); layout->addWidget(intro);
     auto *form = new QFormLayout;
     m_priceResource = new QComboBox;
-    m_newPrice = new QDoubleSpinBox; m_newPrice->setRange(0.10,999999999); m_newPrice->setDecimals(2); m_newPrice->setPrefix("$ "); m_newPrice->setValue(0.10);
+    m_newPrice = new QDoubleSpinBox; m_newPrice->setRange(0.00,999999999); m_newPrice->setDecimals(2); m_newPrice->setPrefix("$ "); m_newPrice->setValue(0.10);
     form->addRow("Recurso",m_priceResource); form->addRow("Nuevo precio",m_newPrice); layout->addLayout(form);
     auto *buttons = new QHBoxLayout;
     auto *update = new QPushButton("Guardar precio"); auto *history = new QPushButton("Ver historial");
@@ -264,16 +284,21 @@ void MainWindow::buildBudgetTab() {
     m_apuLines=makeTable(page,{"Recurso","Unidad","Cantidad APU","Precio vigente","Costo línea","ID"});
     layout->addWidget(m_apuLines,1);
     auto *lineActions = new QHBoxLayout;
-    auto *removeLine = new QPushButton("Quitar recurso seleccionado del APU");
+    auto *removeLine = new QPushButton("Quitar recursos seleccionados del APU");
     removeLine->setEnabled(m_canEdit);
     lineActions->addStretch(); lineActions->addWidget(removeLine); layout->addLayout(lineActions);
     connect(removeLine, &QPushButton::clicked, this, &MainWindow::removeApuLine);
     auto *controls = new QHBoxLayout;
     m_markup = new QDoubleSpinBox; m_markup->setRange(0,999); m_markup->setDecimals(2); m_markup->setValue(20); m_markup->setSuffix(" %");
     auto *budgetQty = new QDoubleSpinBox; budgetQty->setObjectName("budgetQty"); budgetQty->setRange(0.0001,99999999); budgetQty->setDecimals(4); budgetQty->setValue(1);
-    auto *calc = new QPushButton("Calcular"); auto *save = new QPushButton("Guardar presupuesto"); auto *exportBtn = new QPushButton("Exportar CSV");
+    budgetQty->setFixedWidth(135);
+    m_markup->setFixedWidth(135);
+    auto *calc = new QPushButton("Calcular"); auto *save = new QPushButton("Guardar presupuesto"); auto *exportBtn = new QPushButton("Exportar Excel/CSV");
     setAccentButton(calc); setAccentButton(save); setAccentButton(exportBtn);
-    controls->addWidget(new QLabel("Cantidad presupuestada")); controls->addWidget(budgetQty); controls->addWidget(new QLabel("Utilidad")); controls->addWidget(m_markup); controls->addWidget(calc); controls->addWidget(save); controls->addWidget(exportBtn);
+    controls->addWidget(new QLabel("Cantidad presupuestada:")); controls->addWidget(budgetQty);
+    controls->addSpacing(16);
+    controls->addWidget(new QLabel("Utilidad:")); controls->addWidget(m_markup);
+    controls->addStretch(); controls->addWidget(calc); controls->addWidget(save); controls->addWidget(exportBtn);
     layout->addLayout(controls);
     auto *totals = new QHBoxLayout; m_subtotalLabel=new QLabel("Costo unitario neto: $0.00"); m_totalLabel=new QLabel("Total presupuesto: $0.00");
     m_subtotalLabel->setStyleSheet(QString("font-weight:600;color:%1;").arg(kColorBlack));
@@ -288,7 +313,7 @@ void MainWindow::buildBudgetTab() {
     m_savedBudgets->setMaximumHeight(180);
     m_savedBudgets->setColumnHidden(0,true);
     layout->addWidget(m_savedBudgets);
-    auto *deleteBudget = new QPushButton("Eliminar presupuesto y su APU");
+    auto *deleteBudget = new QPushButton("Eliminar presupuestos seleccionados y sus APU");
     setAccentButton(deleteBudget);
     deleteBudget->setEnabled(m_canEdit);
     layout->addWidget(deleteBudget,0,Qt::AlignRight);
@@ -378,40 +403,51 @@ void MainWindow::addResource() {
 }
 
 void MainWindow::deleteResource() {
-    const int id = selectedResourceId();
-    if (id == 0) {
-        QMessageBox::information(this,"Selecciona un recurso","Selecciona una fila del catálogo antes de retirarla.");
+    const QList<int> ids = selectedIds(m_resources, 0);
+    if (ids.isEmpty()) {
+        QMessageBox::information(this,"Selecciona recursos","Selecciona una o más filas del catálogo antes de retirarlas.");
         return;
     }
-    const int row = m_resources->currentRow();
-    const QString code = m_resources->item(row,1)->text();
     const auto answer = QMessageBox::question(this,"Retirar recurso",
-        QString("¿Retirar %1 del catálogo activo? Su historial y los presupuestos existentes se conservarán.").arg(code),
+        QString("¿Retirar %1 recurso(s) seleccionado(s) del catálogo activo? El historial y los presupuestos existentes se conservarán.").arg(ids.size()),
         QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
     if (answer != QMessageBox::Yes) return;
 
-    QSqlQuery q;
-    q.prepare("UPDATE recurso SET activo=FALSE WHERE id_recurso=:id AND activo=TRUE");
-    q.bindValue(":id",id);
-    if (!q.exec()) { showDbError(this,q); return; }
-    if (q.numRowsAffected() != 1) {
-        QMessageBox::information(this,"Recurso ya retirado","El recurso ya no está en el catálogo activo.");
-        reloadResources();
+    auto db = QSqlDatabase::database();
+    if (!db.transaction()) {
+        QMessageBox::critical(this,"No se pudieron retirar los recursos","No se pudo iniciar una transacción con PostgreSQL.\n\nDetalle: " + db.lastError().text());
         return;
     }
+    QSqlQuery q;
+    q.prepare("UPDATE recurso SET activo=FALSE WHERE id_recurso=:id AND activo=TRUE");
+    int retired = 0;
+    for (const int id : ids) {
+        q.bindValue(":id",id);
+        if (!q.exec()) { db.rollback(); showDbError(this,q,"No se pudieron retirar todos los recursos seleccionados."); return; }
+        retired += q.numRowsAffected();
+    }
+    q.finish();
+    if (!db.commit()) { const QString detail=db.lastError().text(); db.rollback(); QMessageBox::critical(this,"No se pudieron retirar los recursos","PostgreSQL no confirmó los cambios.\n\nDetalle: " + detail); return; }
     reloadResources();
-    QMessageBox::information(this,"Recurso retirado","Se ocultó del catálogo activo. Su historial y referencias se conservaron.");
+    QMessageBox::information(this,"Retiro completado",QString("Se retiraron %1 de %2 recursos. El historial y las referencias se conservaron.").arg(retired).arg(ids.size()));
 }
 
 void MainWindow::changePrice() {
     const int id=m_priceResource->currentData().toInt();
     if(!id){QMessageBox::information(this,"Selecciona un recurso","No hay recursos activos disponibles para actualizar. Registra o reactiva un recurso primero.");return;}
+    m_newPrice->interpretText();
+    const double now=m_newPrice->value();
+    if (now < 0.10) {
+        QMessageBox::warning(this,"Precio no válido","El precio debe ser mayor que cero y no puede ser menor a $0,10. No se guardaron cambios ni se agregó historial.");
+        m_newPrice->setFocus();
+        return;
+    }
     auto db = QSqlDatabase::database();
     if (!db.transaction()) { QMessageBox::critical(this,"No se pudo actualizar el precio","No se pudo iniciar una transacción con PostgreSQL. Comprueba la conexión y los permisos.\n\nDetalle: " + db.lastError().text()); return; }
     QSqlQuery q; q.prepare("SELECT precio_vigente FROM recurso WHERE id_recurso=:id FOR UPDATE"); q.bindValue(":id",id);
     if(!q.exec()) {db.rollback();showDbError(this,q,"No se pudo bloquear y consultar el precio actual.");return;}
     if(!q.next()) {db.rollback();QMessageBox::information(this,"Recurso no disponible","El recurso ya no existe o fue retirado del catálogo. Actualiza la lista e inténtalo otra vez.");return;}
-    const double old=q.value(0).toDouble(), now=m_newPrice->value();
+    const double old=q.value(0).toDouble();
     q.finish();
     QSqlQuery update; update.prepare("UPDATE recurso SET precio_vigente=:p WHERE id_recurso=:id"); update.bindValue(":p",now);update.bindValue(":id",id);
     if(!update.exec()) {QSqlDatabase::database().rollback();showDbError(this,update);return;}
@@ -449,13 +485,17 @@ void MainWindow::addApuLine() {
 }
 
 void MainWindow::removeApuLine() {
-    const int row = m_apuLines->currentRow();
-    if (row < 0) {
-        QMessageBox::information(this,"Selecciona una línea","Selecciona un recurso del APU antes de quitarlo.");
+    QSet<int> selectedRows;
+    for (const QModelIndex &index : m_apuLines->selectionModel()->selectedRows(0))
+        selectedRows.insert(index.row());
+    if (selectedRows.isEmpty()) {
+        QMessageBox::information(this,"Selecciona líneas","Selecciona una o más líneas del APU antes de quitarlas.");
         return;
     }
-    m_apuLines->removeRow(row);
+    for (int row = m_apuLines->rowCount() - 1; row >= 0; --row)
+        if (selectedRows.contains(row)) m_apuLines->removeRow(row);
     calculateBudget();
+    QMessageBox::information(this,"Líneas quitadas",QString("Se quitaron %1 recursos del APU en edición. El catálogo no cambió.").arg(selectedRows.size()));
 }
 
 void MainWindow::calculateBudget() {
@@ -513,33 +553,43 @@ void MainWindow::reloadSavedBudgets() {
 }
 
 void MainWindow::deleteSavedBudget() {
-    const int row = m_savedBudgets->currentRow();
-    if (row < 0 || !m_savedBudgets->item(row,0)) {
-        QMessageBox::information(this,"Selecciona un presupuesto","Selecciona un presupuesto guardado para eliminarlo.");
+    const QList<int> budgetIds = selectedIds(m_savedBudgets, 0);
+    if (budgetIds.isEmpty()) {
+        QMessageBox::information(this,"Selecciona presupuestos","Selecciona uno o más presupuestos guardados para eliminarlos.");
         return;
     }
-    const int budgetId = m_savedBudgets->item(row,0)->text().toInt();
-    const QString budgetName = m_savedBudgets->item(row,1)->text();
     const auto answer = QMessageBox::question(this,"Eliminar presupuesto y APU",
-        QString("¿Eliminar '%1' y sus partidas? Si el APU no está compartido con otro presupuesto, también se eliminará. Esta acción no se puede deshacer.").arg(budgetName),
+        QString("¿Eliminar %1 presupuesto(s) seleccionado(s) y sus partidas? Los APU solo se eliminarán si ya no están asociados a otro presupuesto. Esta acción no se puede deshacer.").arg(budgetIds.size()),
         QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
     if (answer != QMessageBox::Yes) return;
 
     auto db = QSqlDatabase::database();
-    if (!db.transaction()) { QMessageBox::critical(this,"No se pudo eliminar el presupuesto","No se pudo iniciar una transacción con PostgreSQL. Comprueba la conexión y los permisos de escritura.\n\nDetalle: " + db.lastError().text()); return; }
-    QList<int> apuIds;
+    if (!db.transaction()) { QMessageBox::critical(this,"No se pudieron eliminar los presupuestos","No se pudo iniciar una transacción con PostgreSQL. Comprueba la conexión y los permisos de escritura.\n\nDetalle: " + db.lastError().text()); return; }
+    QSet<int> apuIds;
     QSqlQuery findApus;
     findApus.prepare("SELECT DISTINCT id_apu FROM partida WHERE id_presupuesto=:budget AND id_apu IS NOT NULL");
-    findApus.bindValue(":budget",budgetId);
-    if (!findApus.exec()) { db.rollback(); showDbError(this,findApus); return; }
-    while (findApus.next()) apuIds.append(findApus.value(0).toInt());
+    for (const int budgetId : budgetIds) {
+        findApus.bindValue(":budget",budgetId);
+        if (!findApus.exec()) { db.rollback(); showDbError(this,findApus,"No se pudieron consultar las actividades APU relacionadas."); return; }
+        while (findApus.next()) apuIds.insert(findApus.value(0).toInt());
+    }
     findApus.finish();
 
     QSqlQuery removeBudget;
     removeBudget.prepare("DELETE FROM presupuesto WHERE id_presupuesto=:budget");
-    removeBudget.bindValue(":budget",budgetId);
-    if (!removeBudget.exec()) { db.rollback(); showDbError(this,removeBudget); return; }
+    int deletedBudgets = 0;
+    for (const int budgetId : budgetIds) {
+        removeBudget.bindValue(":budget",budgetId);
+        if (!removeBudget.exec()) { db.rollback(); showDbError(this,removeBudget,"No se pudieron eliminar todos los presupuestos seleccionados."); return; }
+        deletedBudgets += removeBudget.numRowsAffected();
+    }
     removeBudget.finish();
+    if (deletedBudgets == 0) {
+        db.rollback();
+        QMessageBox::information(this,"Presupuestos no disponibles","Los presupuestos seleccionados ya no existen. Actualiza la lista.");
+        reloadSavedBudgets();
+        return;
+    }
     for (const int apuId : apuIds) {
         QSqlQuery removeApu;
         removeApu.prepare("DELETE FROM apu WHERE id_apu=:apu AND NOT EXISTS (SELECT 1 FROM partida WHERE id_apu=:ref)");
@@ -547,19 +597,203 @@ void MainWindow::deleteSavedBudget() {
         removeApu.bindValue(":ref",apuId);
         if (!removeApu.exec()) { db.rollback(); showDbError(this,removeApu); return; }
     }
-    if (!db.commit()) { const QString detail=db.lastError().text(); db.rollback(); QMessageBox::critical(this,"No se pudo eliminar el presupuesto","PostgreSQL no confirmó la eliminación; se cancelaron los cambios.\n\nDetalle: " + detail); return; }
+    if (!db.commit()) { const QString detail=db.lastError().text(); db.rollback(); QMessageBox::critical(this,"No se pudieron eliminar los presupuestos","PostgreSQL no confirmó la eliminación; se cancelaron los cambios.\n\nDetalle: " + detail); return; }
     reloadSavedBudgets();
-    QMessageBox::information(this,"Eliminación completada","Se eliminó el presupuesto. Los recursos e historiales asociados se conservaron.");
+    QMessageBox::information(this,"Eliminación completada",QString("Se eliminaron %1 presupuesto(s). Los APU compartidos, recursos e historiales asociados se conservaron.").arg(deletedBudgets));
 }
 
+namespace {
+struct SpreadsheetCell { QString value; bool numeric = false; };
+using SpreadsheetRow = QVector<SpreadsheetCell>;
+
+static SpreadsheetCell textCell(const QString &value) { return {value, false}; }
+static SpreadsheetCell numberCell(double value, int decimals = 2) {
+    return {QString::number(value, 'f', decimals), true};
+}
+static QString columnName(int column) {
+    QString result;
+    for (int n = column + 1; n > 0; n = (n - 1) / 26)
+        result.prepend(QChar('A' + (n - 1) % 26));
+    return result;
+}
+static QString worksheetXml(const QVector<SpreadsheetRow> &rows) {
+    QString xml = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+                  "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>";
+    for (int r = 0; r < rows.size(); ++r) {
+        const int rowNumber = r + 1;
+        xml += "<row r=\"" + QString::number(rowNumber) + "\">";
+        for (int c = 0; c < rows[r].size(); ++c) {
+            const auto &cell = rows[r][c];
+            const QString reference = columnName(c) + QString::number(rowNumber);
+            if (cell.numeric) {
+                xml += "<c r=\"" + reference + "\"><v>" + cell.value + "</v></c>";
+            } else {
+                xml += "<c r=\"" + reference + "\" t=\"inlineStr\"><is><t xml:space=\"preserve\">"
+                       + cell.value.toHtmlEscaped() + "</t></is></c>";
+            }
+        }
+        xml += "</row>";
+    }
+    xml += "</sheetData></worksheet>";
+    return xml;
+}
+static void appendU16(QByteArray *bytes, quint16 value) {
+    bytes->append(char(value & 0xff));
+    bytes->append(char((value >> 8) & 0xff));
+}
+static void appendU32(QByteArray *bytes, quint32 value) {
+    appendU16(bytes, quint16(value & 0xffff));
+    appendU16(bytes, quint16((value >> 16) & 0xffff));
+}
+static quint32 zipCrc32(const QByteArray &data) {
+    quint32 crc = 0xffffffffu;
+    for (unsigned char byte : data) {
+        crc ^= byte;
+        for (int bit = 0; bit < 8; ++bit)
+            crc = (crc >> 1) ^ ((crc & 1) ? 0xedb88320u : 0u);
+    }
+    return ~crc;
+}
+struct ZipEntry { QByteArray name; quint32 crc; quint32 size; quint32 offset; };
+static bool writeZipEntry(QIODevice *device, const QByteArray &name, const QByteArray &data, ZipEntry *entry) {
+    if (name.size() > 65535) return false;
+    entry->name = name;
+    entry->crc = zipCrc32(data);
+    entry->size = quint32(data.size());
+    entry->offset = quint32(device->pos());
+    QByteArray header;
+    appendU32(&header, 0x04034b50); appendU16(&header, 20); appendU16(&header, 0x0800);
+    appendU16(&header, 0); appendU16(&header, 0); appendU16(&header, 0x21);
+    appendU32(&header, entry->crc); appendU32(&header, entry->size); appendU32(&header, entry->size);
+    appendU16(&header, quint16(name.size())); appendU16(&header, 0);
+    return device->write(header) == header.size() && device->write(name) == name.size()
+           && device->write(data) == data.size();
+}
+static bool writeXlsx(const QString &path, const QVector<SpreadsheetRow> &rows, QString *error) {
+    const QVector<QPair<QByteArray, QByteArray>> files = {
+        {"[Content_Types].xml", "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+         "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">"
+         "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>"
+         "<Default Extension=\"xml\" ContentType=\"application/xml\"/>"
+         "<Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/>"
+         "<Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>"
+         "</Types>"},
+        {"_rels/.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+         "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+         "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/>"
+         "</Relationships>"},
+        {"xl/workbook.xml", "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+         "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">"
+         "<sheets><sheet name=\"Presupuesto\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>"},
+        {"xl/_rels/workbook.xml.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+         "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+         "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/>"
+         "</Relationships>"},
+        {"xl/worksheets/sheet1.xml", worksheetXml(rows).toUtf8()}
+    };
+
+    QSaveFile output(path);
+    if (!output.open(QIODevice::WriteOnly)) {
+        if (error) *error = output.errorString();
+        return false;
+    }
+    QVector<ZipEntry> entries;
+    for (const auto &file : files) {
+        ZipEntry entry;
+        if (!writeZipEntry(&output, file.first, file.second, &entry)) {
+            if (error) *error = output.errorString();
+            output.cancelWriting();
+            return false;
+        }
+        entries.append(entry);
+    }
+    const quint32 centralOffset = quint32(output.pos());
+    for (const auto &entry : entries) {
+        QByteArray header;
+        appendU32(&header, 0x02014b50); appendU16(&header, 20); appendU16(&header, 20);
+        appendU16(&header, 0x0800); appendU16(&header, 0); appendU16(&header, 0); appendU16(&header, 0x21);
+        appendU32(&header, entry.crc); appendU32(&header, entry.size); appendU32(&header, entry.size);
+        appendU16(&header, quint16(entry.name.size())); appendU16(&header, 0); appendU16(&header, 0);
+        appendU16(&header, 0); appendU16(&header, 0); appendU32(&header, 0); appendU32(&header, entry.offset);
+        if (output.write(header) != header.size() || output.write(entry.name) != entry.name.size()) {
+            if (error) *error = output.errorString();
+            output.cancelWriting();
+            return false;
+        }
+    }
+    const quint32 centralSize = quint32(output.pos()) - centralOffset;
+    QByteArray endRecord;
+    appendU32(&endRecord, 0x06054b50); appendU16(&endRecord, 0); appendU16(&endRecord, 0);
+    appendU16(&endRecord, quint16(entries.size())); appendU16(&endRecord, quint16(entries.size()));
+    appendU32(&endRecord, centralSize); appendU32(&endRecord, centralOffset); appendU16(&endRecord, 0);
+    if (output.write(endRecord) != endRecord.size() || !output.commit()) {
+        if (error) *error = output.errorString();
+        return false;
+    }
+    return true;
+}
+} // namespace
+
 void MainWindow::exportBudget() {
-    calculateBudget();if(m_apuLines->rowCount()==0){QMessageBox::information(this,"Sin datos","Agrega recursos al APU antes de exportar.");return;}
-    const QString path=QFileDialog::getSaveFileName(this,"Exportar presupuesto",m_budgetName->text().trimmed()+".csv","CSV (*.csv)");if(path.isEmpty())return;
-    QFile file(path);if(!file.open(QIODevice::WriteOnly|QIODevice::Text)){QMessageBox::critical(this,"No se pudo exportar el archivo","No se pudo crear o escribir el CSV. Comprueba que la carpeta exista, que tengas permisos y que el archivo no esté abierto en otro programa.\n\nDetalle: " + file.errorString());return;}
-    QTextStream out(&file);out.setEncoding(QStringConverter::Utf8);out<<"Presupuesto;"<<m_budgetName->text()<<"\nActividad;"<<m_apuName->text()<<"\nRecurso;Unidad;Cantidad APU;Precio vigente;Costo línea\n";
-    for(int r=0;r<m_apuLines->rowCount();++r)out<<m_apuLines->item(r,0)->text()<<';'<<m_apuLines->item(r,1)->text()<<';'<<m_apuLines->item(r,2)->text()<<';'<<m_apuLines->item(r,3)->text()<<';'<<m_apuLines->item(r,4)->text()<<"\n";
-    auto *qty=findChild<QDoubleSpinBox*>("budgetQty");out<<"Costo unitario neto;;; ;"<<QString::number(m_subtotal,'f',2)<<"\nCantidad presupuestada;"<<qty->value()<<"\nUtilidad (%);"<<m_markup->value()<<"\nTotal presupuesto;;; ;"<<m_totalLabel->text().section('$',-1)<<"\n";
-    file.close();
-    if (file.error() != QFileDevice::NoError) { QMessageBox::critical(this,"Exportación incompleta","Ocurrió un error mientras se escribía el CSV. Comprueba el espacio disponible y los permisos de la carpeta.\n\nDetalle: " + file.errorString()); return; }
-    QMessageBox::information(this,"Exportación lista","Presupuesto exportado como CSV compatible con Excel.");
+    calculateBudget();
+    if (m_apuLines->rowCount() == 0) {
+        QMessageBox::information(this,"Sin datos","Agrega recursos al APU antes de exportar.");
+        return;
+    }
+    QString selectedFormat;
+    QString path = QFileDialog::getSaveFileName(this,"Exportar presupuesto",
+        m_budgetName->text().trimmed() + ".xlsx", "Excel (*.xlsx);;CSV UTF-8 (*.csv)", &selectedFormat);
+    if (path.isEmpty()) return;
+    const bool excel = selectedFormat.startsWith("Excel") || QFileInfo(path).suffix().compare("xlsx", Qt::CaseInsensitive) == 0;
+    if (QFileInfo(path).suffix().isEmpty()) path += excel ? ".xlsx" : ".csv";
+    auto *quantity = findChild<QDoubleSpinBox*>("budgetQty");
+
+    if (excel) {
+        QVector<SpreadsheetRow> rows;
+        rows.append({textCell("Presupuesto"), textCell(m_budgetName->text())});
+        rows.append({textCell("Actividad APU"), textCell(m_apuName->text())});
+        rows.append(SpreadsheetRow{});
+        rows.append({textCell("Recurso"), textCell("Unidad"), textCell("Cantidad APU"), textCell("Precio vigente"), textCell("Costo linea")});
+        for (int r = 0; r < m_apuLines->rowCount(); ++r) {
+            rows.append({textCell(m_apuLines->item(r,0)->text()), textCell(m_apuLines->item(r,1)->text()),
+                         numberCell(m_apuLines->item(r,2)->text().toDouble(),4),
+                         numberCell(m_apuLines->item(r,3)->text().toDouble()),
+                         numberCell(m_apuLines->item(r,4)->text().toDouble())});
+        }
+        rows.append({textCell("Costo unitario neto"), {}, {}, {}, numberCell(m_subtotal)});
+        rows.append({textCell("Cantidad presupuestada"), numberCell(quantity->value(),4)});
+        rows.append({textCell("Utilidad (%)"), numberCell(m_markup->value())});
+        rows.append({textCell("Total presupuesto"), {}, {}, {}, numberCell(m_subtotal * quantity->value() * (1 + m_markup->value()/100.0))});
+        QString error;
+        if (!writeXlsx(path,rows,&error)) {
+            QMessageBox::critical(this,"No se pudo exportar el Excel","No se pudo escribir el archivo XLSX. Comprueba los permisos y el espacio disponible.\n\nDetalle: " + error);
+            return;
+        }
+    } else {
+        QSaveFile file(path);
+        if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+            QMessageBox::critical(this,"No se pudo exportar el CSV","Comprueba que la carpeta exista, que tengas permisos y que el archivo no esté abierto en otro programa.\n\nDetalle: " + file.errorString());
+            return;
+        }
+        QTextStream out(&file);
+        out.setEncoding(QStringConverter::Utf8);
+        out.setGenerateByteOrderMark(true);
+        out << "Presupuesto;" << m_budgetName->text() << "\nActividad;" << m_apuName->text()
+            << "\nRecurso;Unidad;Cantidad APU;Precio vigente;Costo linea\n";
+        for (int r = 0; r < m_apuLines->rowCount(); ++r)
+            out << m_apuLines->item(r,0)->text() << ';' << m_apuLines->item(r,1)->text() << ';'
+                << m_apuLines->item(r,2)->text() << ';' << m_apuLines->item(r,3)->text() << ';'
+                << m_apuLines->item(r,4)->text() << "\n";
+        out << "Costo unitario neto;;; ;" << QString::number(m_subtotal,'f',2)
+            << "\nCantidad presupuestada;" << QString::number(quantity->value(),'f',4)
+            << "\nUtilidad (%);" << QString::number(m_markup->value(),'f',2)
+            << "\nTotal presupuesto;;; ;"
+            << QString::number(m_subtotal * quantity->value() * (1 + m_markup->value()/100.0),'f',2) << "\n";
+        out.flush();
+        if (out.status() != QTextStream::Ok || !file.commit()) {
+            QMessageBox::critical(this,"Exportación incompleta","No se pudo terminar de escribir el CSV. Comprueba el espacio disponible y los permisos.\n\nDetalle: " + file.errorString());
+            return;
+        }
+    }
+    QMessageBox::information(this,"Exportación lista",excel ? "Presupuesto exportado como archivo Excel (.xlsx)." : "Presupuesto exportado como CSV UTF-8 compatible con Excel.");
 }
