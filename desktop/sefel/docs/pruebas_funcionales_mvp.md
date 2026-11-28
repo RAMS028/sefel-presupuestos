@@ -1,6 +1,6 @@
 # Pruebas funcionales y de seguridad — SEFEL Desktop MVP
 
-**Versión:** 1.0.12  
+**Versión de referencia:** 1.0.12 (los cambios de sesión de esta rama requieren un nuevo build)  
 **Alcance:** login por roles, recursos HU-01/02, precios e historial HU-03/04 y APU/presupuesto HU-05/06.  
 **Nota:** completar los campos de resultado y evidencia durante la ejecución. Este documento no declara pruebas como aprobadas antes de ejecutarlas.
 
@@ -196,6 +196,35 @@ La aplicación asigna el siguiente correlativo disponible para ese tipo. El prec
 - **Precondiciones:** Existe un APU con descripción que incluya tildes y un presupuesto calculado.
 - **Procedimiento:** Exportar una vez a CSV UTF-8 y otra a XLSX; abrir ambos archivos en Excel o LibreOffice.
 - **Resultado esperado:** CSV tiene marca BOM y muestra texto legible; XLSX abre sin advertencias y contiene cabeceras, líneas, cantidad, utilidad y total.
+- **Resultado obtenido:** ____________________
+- **Evidencia:** ____________________
+- **Estado:** Pendiente / Aprobada / Rechazada
+
+## Prueba-Seguridad-004 — Bloqueo temporal por intentos fallidos
+
+- **Objetivo:** Comprobar que cinco contraseñas incorrectas bloquean temporalmente la cuenta.
+- **Precondiciones:** Base de datos de prueba desechable con cuenta demo; confirmar que se puede restablecer la cuenta después de la prueba.
+- **Procedimiento:**
+  1. Ingresar el correo de la cuenta de prueba y una contraseña incorrecta cinco veces.
+  2. Comprobar que cada intento muestra un rechazo genérico.
+  3. Inmediatamente después del quinto intento, ingresar la contraseña correcta.
+  4. Confirmar que el acceso sigue bloqueado durante 15 minutos.
+  5. Restablecer la cuenta de prueba desde la base temporal si se necesita repetir el caso.
+- **Resultado esperado:** El quinto fallo registra el contador y establece un bloqueo temporal de 15 minutos; una contraseña correcta durante ese período no inicia sesión. Un acceso válido después del vencimiento restablece contador y bloqueo.
+- **Resultado obtenido:** ____________________
+- **Evidencia:** ____________________
+- **Estado:** Pendiente / Aprobada / Rechazada
+
+## Prueba-Seguridad-005 — Cierre por inactividad
+
+- **Objetivo:** Comprobar que una sesión sin interacción se cierra después de 15 minutos.
+- **Precondiciones:** Build que incluya el control de inactividad; sesión iniciada con una cuenta de prueba.
+- **Procedimiento:**
+  1. Iniciar sesión y dejar la aplicación sin teclado, mouse ni interacción táctil durante 15 minutos.
+  2. Intentar usar la aplicación al volver.
+  3. Iniciar sesión de nuevo.
+  4. Repetir la prueba haciendo una interacción antes de cumplir 15 minutos y comprobar que el plazo se reinicia.
+- **Resultado esperado:** La sesión vuelve al login tras 15 minutos sin interacción; la actividad del usuario reinicia el temporizador.
 - **Resultado obtenido:** ____________________
 - **Evidencia:** ____________________
 - **Estado:** Pendiente / Aprobada / Rechazada
