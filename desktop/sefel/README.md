@@ -37,6 +37,7 @@ cmake --build build
 - El precio mínimo es $0,10; al cambiarlo, cero se rechaza antes de iniciar la transacción.
 - Los recursos se retiran del catálogo activo sin borrar historia ni presupuestos. Se pueden seleccionar varios recursos, líneas de APU o presupuestos para retirar/eliminar.
 - CSV se exporta en UTF-8 con BOM. También se ofrece un XLSX con presupuesto, líneas y totales.
+- Cinco fallos seguidos bloquean temporalmente el login durante 15 minutos; 15 minutos de inactividad cierran la sesión. Requieren probarse en un build nuevo y aplicar `database/schema.sql` para las columnas del contador.
 - El script `database/backup_postgres.ps1` crea respaldos custom con `pg_dump` y solicita la contraseña sin guardarla.
 
 Casos funcionales/manuales: `docs/pruebas_funcionales_mvp.md`. Estado H1–H9: `../../docs/estado_fases.md`.
