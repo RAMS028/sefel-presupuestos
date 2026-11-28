@@ -179,8 +179,12 @@ void LoginWindow::authenticate() {
     }
 
     const int userId = query.value(0).toInt();
+    const QString userName = query.value(1).toString();
+    const QString role = query.value(2).toString();
     const bool locked = query.value(3).toBool();
     const bool passwordMatches = query.value(4).toBool();
+    query.finish();
+
     if (locked || !passwordMatches) {
         if (!locked) {
             QSqlQuery failure;
@@ -204,8 +208,8 @@ void LoginWindow::authenticate() {
     reset.bindValue(":id", userId);
     if (!reset.exec()) { showDbError(this, reset); return; }
     m_userId = userId;
-    m_userName = query.value(1).toString();
-    m_role = query.value(2).toString();
+    m_userName = userName;
+    m_role = role;
     accept();
 }
 
