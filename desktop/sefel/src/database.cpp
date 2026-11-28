@@ -21,7 +21,7 @@ bool Database::connect(QString *error) {
     const QString databaseName = qEnvironmentVariable("SEFEL_DB_NAME", "sefel").trimmed();
     const QString userName = qEnvironmentVariable("SEFEL_DB_USER", "postgres").trimmed();
     if (QSqlDatabase::contains(QSqlDatabase::defaultConnection)) {
-        QSqlDatabase previous = QSqlDatabase::database();
+        QSqlDatabase previous = QSqlDatabase::database(QSqlDatabase::defaultConnection, false);
         previous.close();
         previous = QSqlDatabase();
         QSqlDatabase::removeDatabase(QSqlDatabase::defaultConnection);
