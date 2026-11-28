@@ -20,6 +20,32 @@ BEGIN
   SELECT id_usuario INTO user_id FROM usuario WHERE email='presupuestos@sefel.local';
   IF user_id IS NULL THEN RAISE EXCEPTION 'Falta el usuario demo de presupuestos'; END IF;
 
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema=current_schema() AND table_name='usuario'
+      AND column_name='intentos_fallidos'
+  ) OR NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema=current_schema() AND table_name='usuario'
+      AND column_name='bloqueado_hasta'
+  ) THEN
+    RAISE EXCEPTION 'Faltan columnas para el control de intentos fallidos';
+  END IF;
+
+  UPDATE usuario SET intentos_fallidos=4,bloqueado_hasta=NULL WHERE id_usuario=user_id;
+  UPDATE usuario
+  SET intentos_fallidos=intentos_fallidos+1,
+      bloqueado_hasta=CASE WHEN intentos_fallidos+1 >= 5
+                           THEN now()+(15 * interval '1 minute') ELSE NULL END
+  WHERE id_usuario=user_id;
+  IF NOT EXISTS (
+    SELECT 1 FROM usuario
+    WHERE id_usuario=user_id AND intentos_fallidos=5 AND bloqueado_hasta > now()
+  ) THEN
+    RAISE EXCEPTION 'No se activó el bloqueo temporal al quinto intento';
+  END IF;
+  UPDATE usuario SET intentos_fallidos=0,bloqueado_hasta=NULL WHERE id_usuario=user_id;
+
   BEGIN
     INSERT INTO recurso(codigo,descripcion,unidad,tipo,precio_vigente)
     VALUES ('MAT-9999','test precio cero','u','MATERIAL',0);
