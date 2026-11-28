@@ -9,6 +9,8 @@ class QComboBox;
 class QDoubleSpinBox;
 class QTabWidget;
 class QLabel;
+class QEvent;
+class QTimer;
 
 class LoginWindow : public QDialog {
     Q_OBJECT
@@ -47,6 +49,7 @@ private slots:
     void deleteSavedBudget();
     void exportBudget();
 private:
+    bool eventFilter(QObject *watched, QEvent *event) override;
     void buildResourcesTab();
     void buildPricesTab();
     void buildBudgetTab();
@@ -55,6 +58,7 @@ private:
     int selectedResourceId() const;
     int m_userId;
     QString m_userName, m_role;
+    QTimer *m_inactivityTimer = nullptr;
     bool m_canEdit = false;
     QTabWidget *m_tabs;
     QLineEdit *m_resourceFilter, *m_code, *m_description, *m_unit;
