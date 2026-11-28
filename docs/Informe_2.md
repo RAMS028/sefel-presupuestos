@@ -39,7 +39,7 @@ El repositorio publica el paquete Windows **1.0.12**. La publicación contiene e
 | H4: contraste con APU real de SEFEL | Hay cálculo de APU y casos manuales; no hay una fuente real de SEFEL adjunta. | **Pendiente.** Obtener el APU autorizado, registrar datos y operación, comparar resultados y adjuntar evidencia. |
 | H5: APU y presupuestos | El escritorio permite componer APU, calcular y guardar presupuestos y exportar XLSX/CSV. | Funciones presentes. Abrir y revisar ambos formatos y registrar el resultado de la validación. |
 | H6: recorte ACT-35 | El scraper y HU-07 a HU-10 con persistencia no forman parte del MVP ejecutable; el prototipo HTML se conserva aparte. | Recorte técnico presente; **acta y aprobaciones pendientes** del equipo y docente. |
-| H7: validación y seguridad | Hay 13 casos funcionales y 3 de seguridad documentados; sus campos de resultado y evidencia están vacíos. No hay suite automatizada de integración del escritorio. | **Pendiente.** Ejecutar y evidenciar los 6 casos funcionales y 2 de seguridad comprometidos originalmente; revisar además los casos añadidos. Automatizar la regresión tras cerrar el diseño de permisos. |
+| H7: validación y seguridad | Hay 13 casos funcionales y 3 de seguridad documentados; sus campos de resultado y evidencia están vacíos. Se añadió una suite de smoke tests PostgreSQL en CI, que no automatiza los recorridos de la interfaz ni la autorización completa. Se agregó una suite automatizada de smoke tests para reglas de PostgreSQL; todavía no hay automatización de los recorridos del escritorio. | **Pendiente.** Ejecutar y evidenciar los 6 casos funcionales y 2 de seguridad comprometidos originalmente; revisar además los casos añadidos. Automatizar la regresión tras cerrar el diseño de permisos. |
 | H8: despliegue y respaldo | Script PowerShell con `pg_dump`; publicación de Windows 1.0.12 disponible. | La versión de entrega está identificada. **Pendiente:** ejecutar respaldo en el entorno de entrega, restaurarlo en una base temporal y conservar log sin datos sensibles. |
 | H9: informe y trazabilidad | Se añade este borrador para consolidar stack y avance observado. | Completar datos institucionales, matriz de trazabilidad, resultados, acta y firmas antes de presentarlo como final. |
 
@@ -57,7 +57,7 @@ En el código y esquema del escritorio revisados no se encontró bloqueo tempora
 
 ## 6. Pruebas y evidencia
 
-El plan de pruebas vigente está en [desktop/sefel/docs/pruebas_funcionales_mvp.md](../desktop/sefel/docs/pruebas_funcionales_mvp.md). Define 13 pruebas funcionales y 3 de seguridad, con campos de resultado y evidencia todavía sin completar. No registrar pruebas como aprobadas sin ejecución observable.
+El plan de pruebas vigente está en [desktop/sefel/docs/pruebas_funcionales_mvp.md](../desktop/sefel/docs/pruebas_funcionales_mvp.md). Define 13 pruebas funcionales y 3 de seguridad, con campos de resultado y evidencia todavía sin completar. No registrar pruebas manuales como aprobadas sin ejecución observable. Ejecutar los smoke tests en CI y conservar el resultado del workflow.
 
 Para cada ejecución, anotar: identificador, fecha, versión/build, entorno, rol, resultado esperado, resultado observado, estado y ruta a captura/log sanitizado. Las pruebas que requieren una decisión de permisos deben esperar a una matriz aprobada. Las pruebas de base de datos deben usar datos de demostración o una base temporal, no datos reales de clientes.
 
