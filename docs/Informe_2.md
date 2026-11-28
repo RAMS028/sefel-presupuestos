@@ -53,11 +53,11 @@ La matriz final debe cotejarse con la **Tabla 23 original**. Esa tabla y una dec
 
 ## 5. Seguridad de sesión y auditoría
 
-En el código y esquema del escritorio revisados no se encontró bloqueo temporal tras intentos fallidos, cierre por inactividad, ni tabla `auditoria`. Son brechas pendientes de diseño e implementación. El esquema de referencia de la raíz del repositorio contiene conceptos de intentos fallidos/auditoría, pero no demuestra que estén conectados al ejecutable distribuido.
+En esta rama se añadieron bloqueo temporal al quinto intento fallido (15 minutos) y cierre de sesión tras 15 minutos sin interacción. Falta validar el build y esas conductas antes de distribuirlas; todavía no están en el paquete publicado 1.0.12. El esquema del escritorio sigue sin tabla `auditoria`; el esquema de referencia de la raíz la define, pero no demuestra que esté conectada al ejecutable.
 
 ## 6. Pruebas y evidencia
 
-El plan de pruebas vigente está en [desktop/sefel/docs/pruebas_funcionales_mvp.md](../desktop/sefel/docs/pruebas_funcionales_mvp.md). Define 13 pruebas funcionales y 3 de seguridad, con campos de resultado y evidencia todavía sin completar. No registrar pruebas manuales como aprobadas sin ejecución observable. Ejecutar los smoke tests en CI y conservar el resultado del workflow.
+El plan de pruebas vigente está en [desktop/sefel/docs/pruebas_funcionales_mvp.md](../desktop/sefel/docs/pruebas_funcionales_mvp.md). Define 13 pruebas funcionales y 5 de seguridad, con resultados y evidencias manuales todavía pendientes. Se añadió smoke test PostgreSQL y un build Qt en CI; no equivalen a aprobar recorridos manuales. No registrar pruebas manuales como aprobadas sin ejecución observable. Ejecutar los smoke tests en CI y conservar el resultado del workflow.
 
 Para cada ejecución, anotar: identificador, fecha, versión/build, entorno, rol, resultado esperado, resultado observado, estado y ruta a captura/log sanitizado. Las pruebas que requieren una decisión de permisos deben esperar a una matriz aprobada. Las pruebas de base de datos deben usar datos de demostración o una base temporal, no datos reales de clientes.
 
@@ -66,7 +66,7 @@ Para cada ejecución, anotar: identificador, fecha, versión/build, entorno, rol
 1. Equipo y docente: revisar y aprobar el recorte ACT-35 y completar el acta.
 2. Equipo: proporcionar un APU real autorizado de SEFEL para H4.
 3. Equipo/docente: entregar la Tabla 23 de permisos y aprobar la matriz final, incluido el rol Administrador y el alcance de lectura de APU.
-4. Responsable del entorno: ejecutar las pruebas manuales, el respaldo y la restauración de ensayo; adjuntar evidencia sanitizada.
+4. Responsable del entorno: ejecutar las pruebas manuales, validar el bloqueo tras cinco intentos y 15 minutos de inactividad, y ejecutar respaldo/restauración de ensayo; adjuntar evidencia sanitizada.
 5. Equipo: completar los datos institucionales y la matriz de trazabilidad de este informe.
 
 ## 8. Referencias del repositorio
