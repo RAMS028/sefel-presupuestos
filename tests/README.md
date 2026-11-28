@@ -2,7 +2,7 @@
 
 ## Pruebas manuales de escritorio
 
-El ejecutable MVP tiene 13 casos funcionales y 3 casos de seguridad en [desktop/sefel/docs/pruebas_funcionales_mvp.md](../desktop/sefel/docs/pruebas_funcionales_mvp.md). Los primeros seis casos funcionales y los dos primeros de seguridad corresponden al grupo original H7. Los resultados y evidencias deben completarse al ejecutar cada caso; no se consideran aprobados de antemano.
+El ejecutable MVP tiene 13 casos funcionales y 5 casos de seguridad en [desktop/sefel/docs/pruebas_funcionales_mvp.md](../desktop/sefel/docs/pruebas_funcionales_mvp.md). Los casos nuevos cubren bloqueo tras cinco fallos e inactividad de 15 minutos. Los primeros seis casos funcionales y los dos primeros de seguridad corresponden al grupo original H7. Los resultados y evidencias deben completarse al ejecutar cada caso; no se consideran aprobados de antemano.
 
 ## Smoke tests automatizados de PostgreSQL
 
@@ -17,11 +17,11 @@ psql -v ON_ERROR_STOP=1 -d sefel_test -f desktop/sefel/database/seed.sql
 psql -v ON_ERROR_STOP=1 -d sefel_test -f tests/postgres_smoke.sql
 ```
 
-El smoke test revierte sus datos al terminar. **No lo ejecutes contra una base de producción.** Esta automatización cubre reglas de base de datos, pero no sustituye los recorridos de la interfaz, las pruebas completas de autorización ni las validaciones de sesión.
+El smoke test revierte sus datos al terminar. **No lo ejecutes contra una base de producción.** Esta automatización cubre reglas de base de datos y columnas de bloqueo, pero no sustituye los recorridos de la interfaz, las pruebas completas de autorización ni la medición del cierre por inactividad.
 
 ## Compilación de escritorio
 
-La compilación para Windows se realiza desde `desktop/sefel`:
+El workflow `Desktop build` compila el código Qt en Linux. La compilación para Windows se realiza desde `desktop/sefel`:
 
 ```powershell
 cmake -S . -B build -DCMAKE_PREFIX_PATH="C:/Qt/6.12.0/mingw_64"
