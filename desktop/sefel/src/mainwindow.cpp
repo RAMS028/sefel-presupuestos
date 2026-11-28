@@ -164,10 +164,12 @@ void LoginWindow::authenticate() {
     query.bindValue(":password", m_password->text());
     if (!query.exec()) { showDbError(this, query); return; }
     if (!query.next()) {
+        query.finish();
         QMessageBox::warning(this, "Acceso denegado", "Correo o contraseña incorrectos.");
         m_password->clear(); m_password->setFocus(); return;
     }
     m_userId = query.value(0).toInt(); m_userName = query.value(1).toString(); m_role = query.value(2).toString();
+    query.finish();
     accept();
 }
 
