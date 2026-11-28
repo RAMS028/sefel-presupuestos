@@ -1,0 +1,21 @@
+name: Desktop build
+
+on:
+  push:
+    branches: [main, "codex/**"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Qt and build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake qt6-base-dev libqt6sql6-psql
+      - name: Configure
+        run: cmake -S desktop/sefel -B build
+      - name: Build
+        run: cmake --build build --parallel 2
