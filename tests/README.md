@@ -1,12 +1,31 @@
 # Validación SEFEL
 
-El ejecutable MVP de escritorio tiene casos funcionales/manuales en `desktop/sefel/docs/pruebas_funcionales_mvp.md`. Los resultados no se consideran aprobados hasta ejecutar cada caso y adjuntar la evidencia.
+## Pruebas manuales de escritorio
 
-La compilación de escritorio para Windows se realiza desde `desktop/sefel`:
+El ejecutable MVP tiene 13 casos funcionales y 3 casos de seguridad en [desktop/sefel/docs/pruebas_funcionales_mvp.md](../desktop/sefel/docs/pruebas_funcionales_mvp.md). Los primeros seis casos funcionales y los dos primeros de seguridad corresponden al grupo original H7. Los resultados y evidencias deben completarse al ejecutar cada caso; no se consideran aprobados de antemano.
+
+## Smoke tests automatizados de PostgreSQL
+
+`postgres_smoke.sql` comprueba en una base desechable la presencia de roles demo, el rechazo del precio cero, la inmutabilidad del historial y la persistencia relacionada de APU/presupuesto. El workflow [PostgreSQL smoke tests](../.github/workflows/postgres-smoke.yml) ejecuta estos controles al hacer push o abrir un pull request.
+
+Para ejecutarlo localmente, usa una base de pruebas vacía con PostgreSQL, QPSQL no es requerido:
+
+```powershell
+$env:PGPASSWORD = "contraseña-de-la-base-de-prueba"
+psql -v ON_ERROR_STOP=1 -d sefel_test -f desktop/sefel/database/schema.sql
+psql -v ON_ERROR_STOP=1 -d sefel_test -f desktop/sefel/database/seed.sql
+psql -v ON_ERROR_STOP=1 -d sefel_test -f tests/postgres_smoke.sql
+```
+
+El smoke test revierte sus datos al terminar. **No lo ejecutes contra una base de producción.** Esta automatización cubre reglas de base de datos, pero no sustituye los recorridos de la interfaz, las pruebas completas de autorización ni las validaciones de sesión.
+
+## Compilación de escritorio
+
+La compilación para Windows se realiza desde `desktop/sefel`:
 
 ```powershell
 cmake -S . -B build -DCMAKE_PREFIX_PATH="C:/Qt/6.12.0/mingw_64"
 cmake --build build
 ```
 
-La lista H1–H9 y las dependencias externas de validación están en `docs/estado_fases.md`. No hay aún suite automatizada de integración que cree una base temporal y pruebe todos los flujos/roles.
+El estado H1–H9 y las dependencias externas de validación están en [docs/estado_fases.md](../docs/estado_fases.md).
