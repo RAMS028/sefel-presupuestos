@@ -1,6 +1,8 @@
 #include "mainwindow.h"
 #include "database.h"
+#include <QApplication>
 #include <QComboBox>
+#include <QEvent>
 #include <QDateTime>
 #include <QDoubleSpinBox>
 #include <QFileDialog>
@@ -18,6 +20,7 @@
 #include <QSignalBlocker>
 #include <QSaveFile>
 #include <QTextStream>
+#include <QTimer>
 #include <QStringConverter>
 #include <QTabWidget>
 #include <QVBoxLayout>
@@ -33,6 +36,9 @@ constexpr const char *kColorRed = "#C62828";
 constexpr const char *kColorBlack = "#171717";
 constexpr const char *kColorGray = "#A8A8A8";
 constexpr const char *kColorWhite = "#FFFFFF";
+constexpr int kFailedLoginLimit = 5;
+constexpr int kLockoutMinutes = 15;
+constexpr int kInactivityTimeoutMs = 15 * 60 * 1000;
 
 const QString kAppStyleSheet = QString(R"(
     QWidget { background-color: %4; color: %2; }
@@ -158,16 +164,48 @@ LoginWindow::LoginWindow(QWidget *parent) : QDialog(parent) {
 
 void LoginWindow::authenticate() {
     QSqlQuery query;
-    query.prepare("SELECT u.id_usuario,u.nombre,r.nombre FROM usuario u JOIN rol r USING(id_rol) "
-                  "WHERE lower(u.email)=lower(:email) AND u.activo AND u.hash_clave=crypt(:password,u.hash_clave)");
+    query.prepare("SELECT u.id_usuario,u.nombre,r.nombre, "
+                  "COALESCE(u.bloqueado_hasta > now(),FALSE), "
+                  "(u.hash_clave=crypt(:password,u.hash_clave)) "
+                  "FROM usuario u JOIN rol r USING(id_rol) "
+                  "WHERE lower(u.email)=lower(:email) AND u.activo");
     query.bindValue(":email", m_email->text().trimmed());
     query.bindValue(":password", m_password->text());
     if (!query.exec()) { showDbError(this, query); return; }
     if (!query.next()) {
-        QMessageBox::warning(this, "Acceso denegado", "Correo o contraseña incorrectos.");
+        QMessageBox::warning(this, "Acceso denegado",
+                             "Correo o contraseña incorrectos, o acceso temporalmente bloqueado.");
         m_password->clear(); m_password->setFocus(); return;
     }
-    m_userId = query.value(0).toInt(); m_userName = query.value(1).toString(); m_role = query.value(2).toString();
+
+    const int userId = query.value(0).toInt();
+    const bool locked = query.value(3).toBool();
+    const bool passwordMatches = query.value(4).toBool();
+    if (locked || !passwordMatches) {
+        if (!locked) {
+            QSqlQuery failure;
+            failure.prepare("UPDATE usuario SET intentos_fallidos=intentos_fallidos+1, "
+                            "bloqueado_hasta=CASE WHEN intentos_fallidos+1 >= :limit "
+                            "THEN now()+(:minutes * interval '1 minute') ELSE NULL END "
+                            "WHERE id_usuario=:id AND activo "
+                            "AND (bloqueado_hasta IS NULL OR bloqueado_hasta<=now())");
+            failure.bindValue(":limit", kFailedLoginLimit);
+            failure.bindValue(":minutes", kLockoutMinutes);
+            failure.bindValue(":id", userId);
+            if (!failure.exec()) { showDbError(this, failure); return; }
+        }
+        QMessageBox::warning(this, "Acceso denegado",
+                             "Correo o contraseña incorrectos, o acceso temporalmente bloqueado.");
+        m_password->clear(); m_password->setFocus(); return;
+    }
+
+    QSqlQuery reset;
+    reset.prepare("UPDATE usuario SET intentos_fallidos=0,bloqueado_hasta=NULL WHERE id_usuario=:id");
+    reset.bindValue(":id", userId);
+    if (!reset.exec()) { showDbError(this, reset); return; }
+    m_userId = userId;
+    m_userName = query.value(1).toString();
+    m_role = query.value(2).toString();
     accept();
 }
 
@@ -189,6 +227,11 @@ MainWindow::MainWindow(int userId, const QString &userName, const QString &role,
     sessionBar->addWidget(logoutButton);
     root->addLayout(sessionBar);
     connect(logoutButton, &QPushButton::clicked, this, &MainWindow::logout);
+    m_inactivityTimer = new QTimer(this);
+    m_inactivityTimer->setSingleShot(true);
+    connect(m_inactivityTimer, &QTimer::timeout, this, &MainWindow::logout);
+    qApp->installEventFilter(this);
+    m_inactivityTimer->start(kInactivityTimeoutMs);
     m_tabs = new QTabWidget; root->addWidget(m_tabs);
     setCentralWidget(central);
     buildResourcesTab(); buildPricesTab(); buildBudgetTab();
@@ -371,7 +414,27 @@ void MainWindow::refreshCodePreview() {
     m_code->setText(code.isEmpty() ? "(se asignará al guardar)" : code);
 }
 
+bool MainWindow::eventFilter(QObject *watched, QEvent *event) {
+    if (m_inactivityTimer && event) {
+        switch (event->type()) {
+        case QEvent::MouseButtonPress:
+        case QEvent::MouseButtonDblClick:
+        case QEvent::MouseMove:
+        case QEvent::KeyPress:
+        case QEvent::Wheel:
+        case QEvent::TouchBegin:
+        case QEvent::TabletPress:
+            m_inactivityTimer->start(kInactivityTimeoutMs);
+            break;
+        default:
+            break;
+        }
+    }
+    return QMainWindow::eventFilter(watched, event);
+}
+
 void MainWindow::logout() {
+    if (qApp) qApp->removeEventFilter(this);
     hide();
     emit logoutRequested();
 }
