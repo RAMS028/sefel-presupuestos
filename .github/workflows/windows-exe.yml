@@ -1,0 +1,39 @@
+name: Windows prototype executable
+
+on:
+  push:
+    branches: [main, "codex/**"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Qt 6.12.0 and MinGW
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.12.0'
+          host: 'windows'
+          target: 'desktop'
+          arch: 'win64_mingw'
+          tools: 'tools_mingw1510,qt.tools.win64_mingw1510'
+          cache: true
+      - name: Configure
+        shell: pwsh
+        run: cmake -S desktop/sefel -B build -G "MinGW Makefiles" "-DCMAKE_PREFIX_PATH=$env:QT_ROOT_DIR"
+      - name: Build executable
+        run: cmake --build build --parallel 2
+      - name: Record executable checksum
+        shell: pwsh
+        run: Get-FileHash build/sefel-desktop.exe -Algorithm SHA256 | Format-List | Out-File build/SHA256SUMS.txt
+      - name: Upload executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: sefel-desktop-win64
+          path: |
+            build/sefel-desktop.exe
+            build/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
