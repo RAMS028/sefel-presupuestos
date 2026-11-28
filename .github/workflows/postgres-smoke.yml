@@ -1,0 +1,39 @@
+name: PostgreSQL smoke tests
+
+on:
+  push:
+    branches: [main, "codex/**"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  postgres-smoke:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: sefel_test
+          POSTGRES_USER: sefel_test
+          POSTGRES_PASSWORD: sefel_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U sefel_test -d sefel_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGPASSWORD: sefel_test
+      PGHOST: localhost
+      PGPORT: 5432
+      PGUSER: sefel_test
+      PGDATABASE: sefel_test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply desktop schema and seed
+        run: |
+          psql -v ON_ERROR_STOP=1 -f desktop/sefel/database/schema.sql
+          psql -v ON_ERROR_STOP=1 -f desktop/sefel/database/seed.sql
+      - name: Check database constraints and persistence
+        run: psql -v ON_ERROR_STOP=1 -f tests/postgres_smoke.sql
