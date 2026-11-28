@@ -157,8 +157,11 @@ LoginWindow::LoginWindow(QWidget *parent) : QDialog(parent) {
     layout->addLayout(form);
     auto *button = new QPushButton("Ingresar");
     setAccentButton(button);
-    button->setDefault(true); layout->addWidget(button);
+    button->setDefault(false);
+    button->setAutoDefault(false);
+    layout->addWidget(button);
     connect(button, &QPushButton::clicked, this, &LoginWindow::authenticate);
+    connect(m_email, &QLineEdit::returnPressed, this, &LoginWindow::authenticate);
     connect(m_password, &QLineEdit::returnPressed, this, &LoginWindow::authenticate);
 }
 
