@@ -11,14 +11,14 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install Qt 6.12.0 and MinGW
+      - name: Install Qt 6.11.3 and MinGW
         uses: jurplel/install-qt-action@v4
         with:
-          version: '6.12.0'
+          version: '6.11.3'
           host: 'windows'
           target: 'desktop'
           arch: 'win64_mingw'
-          tools: 'tools_mingw1510,qt.tools.win64_mingw1510'
+          tools: 'tools_mingw1310,qt.tools.win64_mingw1310'
           cache: true
       - name: Configure
         shell: pwsh
