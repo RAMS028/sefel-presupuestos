@@ -62,7 +62,9 @@ No uses esos datos como precios reales.
 
 ## Datos y permisos
 
-Los usuarios tienen permisos según su rol. El administrador puede crear cuentas. Al eliminar un usuario, se desactiva su acceso y se conserva su historial de auditoría. Al eliminar un presupuesto, deja de aparecer en la lista, pero sus partidas y costos vinculados se conservan.
+Los usuarios tienen permisos según su rol. El administrador puede crear cuentas. Al eliminar un usuario, se desactiva su acceso y se conserva su historial de auditoría. Al eliminar un presupuesto, deja de aparecer en la lista, pero sus partidas y costos vinculados se conservan. Los presupuestos se pueden exportar a Excel (`.xlsx`) o CSV.
+
+En el detalle de cada proyecto puedes desplegar el costo para ver su tipo, categoría, partida, responsable, fecha, monto y estado. Los costos comprometidos se pueden marcar como ejecutados; ese cambio queda registrado en auditoría.
 
 Los recursos, APU y proyectos también se archivan en vez de borrarse físicamente. Así se mantienen las referencias que usan los presupuestos y costos anteriores. Los precios deben ser mayores que cero. Las unidades incluyen sugerencias y aceptan valores personalizados.
 

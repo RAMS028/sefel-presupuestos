@@ -381,8 +381,9 @@ async function api(req, res, url) {
        p.avance_pct AS avance,p.ubicacion,
        COALESCE((SELECT json_agg(json_build_object('id_partida',pa.id_partida,'descripcion',pa.descripcion,'unidad',pa.unidad,'cantidad',pa.cantidad,'costo_presupuestado',pa.costo_presupuestado,'id_presupuesto',pa.id_presupuesto) ORDER BY pa.id_partida)
          FROM presupuesto b JOIN partida pa USING(id_presupuesto) WHERE b.id_proyecto=p.id_proyecto AND b.activo),'[]') AS partidas,
-       COALESCE((SELECT json_agg(json_build_object('id_costo',cr.id_costo,'descripcion',cr.descripcion,'tipo',cr.tipo,'categoria',cr.categoria,'estado',cr.estado,'monto',cr.monto,'fecha',cr.fecha,'id_partida',cr.id_partida) ORDER BY cr.fecha DESC)
-         FROM costo_real cr WHERE cr.id_proyecto=p.id_proyecto),'[]') AS costos
+       COALESCE((SELECT json_agg(json_build_object('id_costo',cr.id_costo,'descripcion',cr.descripcion,'tipo',cr.tipo,'categoria',cr.categoria,'estado',cr.estado,'monto',cr.monto,'fecha',cr.fecha,'id_partida',cr.id_partida,'partida',pa.descripcion,'presupuesto',b.id_presupuesto,'responsable',u.nombre) ORDER BY cr.fecha DESC,cr.id_costo DESC)
+         FROM costo_real cr JOIN usuario u USING(id_usuario) LEFT JOIN partida pa USING(id_partida) LEFT JOIN presupuesto b USING(id_presupuesto)
+         WHERE cr.id_proyecto=p.id_proyecto),'[]') AS costos
        FROM proyecto p JOIN cliente c USING(id_cliente)
        WHERE p.activo AND ($1::boolean OR p.id_jefe=$2) ORDER BY p.id_proyecto DESC`,
       [user.rol !== "JEFE_PROYECTO", user.id],
@@ -433,6 +434,33 @@ async function api(req, res, url) {
     if (!q.rowCount) return send(res, 404, { error: "No se encontró el proyecto." });
     await audit(user.id, "MODIFICACION", "proyecto", id, `Avance físico actualizado a ${advance}%`);
     return send(res, 200, { ok: true });
+  }
+  const costStateMatch = path.match(/^\/api\/projects\/(\d+)\/costs\/(\d+)\/state$/);
+  if (req.method === "PATCH" && costStateMatch) {
+    requireRole(user, "ADMINISTRADOR", "JEFE_PROYECTO");
+    const projectId = positiveId(costStateMatch[1], "Proyecto");
+    const costId = positiveId(costStateMatch[2], "Costo");
+    const body = await jsonBody(req);
+    if (body.estado !== "EJECUTADO") return send(res, 400, { error: "Un costo comprometido solo puede pasar a ejecutado." });
+    const changed = await pool.query(
+      `UPDATE costo_real cr SET estado='EJECUTADO'
+       FROM proyecto p
+       WHERE cr.id_costo=$1 AND cr.id_proyecto=$2 AND cr.estado='COMPROMETIDO'
+         AND p.id_proyecto=cr.id_proyecto AND p.activo AND ($3::boolean OR p.id_jefe=$4)
+       RETURNING cr.id_costo,cr.monto`,
+      [costId, projectId, user.rol === "ADMINISTRADOR", user.id],
+    );
+    if (!changed.rowCount) {
+      const existing = await pool.query(
+        `SELECT cr.estado FROM costo_real cr JOIN proyecto p USING(id_proyecto)
+         WHERE cr.id_costo=$1 AND cr.id_proyecto=$2 AND p.activo AND ($3::boolean OR p.id_jefe=$4)`,
+        [costId, projectId, user.rol === "ADMINISTRADOR", user.id],
+      );
+      if (!existing.rowCount) return send(res, 404, { error: "No se encontró el costo en un proyecto que puedas administrar." });
+      return send(res, 409, { error: "Solo los costos comprometidos pueden pasar a ejecutados." });
+    }
+    await audit(user.id, "MODIFICACION", "costo_real", costId, `Costo comprometido marcado como ejecutado (${changed.rows[0].monto})`);
+    return send(res, 200, { ok: true, id_costo: costId });
   }
   const costsMatch = path.match(/^\/api\/projects\/(\d+)\/costs$/);
   if (req.method === "POST" && costsMatch) {
