@@ -1,0 +1,31 @@
+import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import pg from "pg";
+
+if (!process.env.DATABASE_URL) throw new Error("Configura DATABASE_URL antes de crear el esquema.");
+const { Pool } = pg;
+const root = fileURLToPath(new URL("..", import.meta.url));
+const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 1 });
+try {
+  const client = await pool.connect();
+  try {
+    const existing = await client.query("SELECT to_regclass('public.rol') AS role_table");
+    const files = [...(!existing.rows[0].role_table ? ["001_schema.postgres.sql"] : []), "002_web_security.sql"];
+    for (const file of files) {
+      const sql = await readFile(resolve(root, "database", file), "utf8");
+      await client.query("BEGIN");
+      try { await client.query(sql); await client.query("COMMIT"); console.log(`Aplicado: ${file}`); }
+      catch (error) { await client.query("ROLLBACK"); throw new Error(`${file}: ${error.message}`); }
+    }
+    const verification = await client.query(
+      `SELECT current_database() AS database_name,
+        (SELECT count(*) FROM information_schema.columns
+         WHERE table_schema='public' AND table_name IN ('proyecto','apu') AND column_name='activo') AS active_columns`,
+    );
+    if (Number(verification.rows[0].active_columns) !== 2) {
+      throw new Error(`La migración terminó, pero faltan columnas requeridas en la base ${verification.rows[0].database_name}. Revisa que DATABASE_URL apunte a la base SEFEL y ejecuta con el dueño del esquema.`);
+    }
+    console.log(`Verificado: columnas activo en proyecto y apu (${verification.rows[0].database_name}).`);
+  } finally { client.release(); }
+} finally { await pool.end(); }
