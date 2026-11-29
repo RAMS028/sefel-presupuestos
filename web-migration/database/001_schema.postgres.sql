@@ -85,7 +85,8 @@ CREATE TABLE presupuesto (
   id_proyecto     INTEGER        NOT NULL REFERENCES proyecto(id_proyecto),
   fecha           DATE           NOT NULL DEFAULT CURRENT_DATE,
   utilidad_pct    NUMERIC(5,2)   NOT NULL DEFAULT 20.00 CHECK (utilidad_pct >= 0),
-  total           NUMERIC(16,2)  NOT NULL DEFAULT 0 CHECK (total >= 0)
+  total           NUMERIC(16,2)  NOT NULL DEFAULT 0 CHECK (total >= 0),
+  activo          BOOLEAN        NOT NULL DEFAULT TRUE
 );
 
 CREATE TABLE partida (

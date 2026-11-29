@@ -21,11 +21,11 @@ try {
     const verification = await client.query(
       `SELECT current_database() AS database_name,
         (SELECT count(*) FROM information_schema.columns
-         WHERE table_schema='public' AND table_name IN ('proyecto','apu') AND column_name='activo') AS active_columns`,
+         WHERE table_schema='public' AND table_name IN ('proyecto','apu','presupuesto') AND column_name='activo') AS active_columns`,
     );
-    if (Number(verification.rows[0].active_columns) !== 2) {
+    if (Number(verification.rows[0].active_columns) !== 3) {
       throw new Error(`La migración terminó, pero faltan columnas requeridas en la base ${verification.rows[0].database_name}. Revisa que DATABASE_URL apunte a la base SEFEL y ejecuta con el dueño del esquema.`);
     }
-    console.log(`Verificado: columnas activo en proyecto y apu (${verification.rows[0].database_name}).`);
+    console.log(`Verificado: columnas activo en proyecto, apu y presupuesto (${verification.rows[0].database_name}).`);
   } finally { client.release(); }
 } finally { await pool.end(); }

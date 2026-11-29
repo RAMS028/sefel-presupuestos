@@ -66,6 +66,7 @@ ALTER TABLE usuario ALTER COLUMN hash_clave TYPE VARCHAR(120);
 ALTER TABLE recurso ADD COLUMN IF NOT EXISTS activo BOOLEAN NOT NULL DEFAULT TRUE;
 ALTER TABLE apu ADD COLUMN IF NOT EXISTS activo BOOLEAN NOT NULL DEFAULT TRUE;
 ALTER TABLE proyecto ADD COLUMN IF NOT EXISTS activo BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE presupuesto ADD COLUMN IF NOT EXISTS activo BOOLEAN NOT NULL DEFAULT TRUE;
 
 -- Si no hay presupuestos, el próximo registro debe comenzar en 1. Nunca se
 -- rebobina la secuencia cuando ya existen filas para evitar reutilizar IDs.

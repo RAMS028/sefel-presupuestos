@@ -376,11 +376,11 @@ async function api(req, res, url) {
     requireRole(user, "ADMINISTRADOR", "JEFE_PROYECTO", "GERENCIA", "ENCARGADO_PRESUPUESTOS");
     const q = await pool.query(
       `SELECT p.id_proyecto,p.nombre,p.estado,c.nombre AS cliente,
-       COALESCE((SELECT SUM(pa.costo_presupuestado) FROM presupuesto b JOIN partida pa USING(id_presupuesto) WHERE b.id_proyecto=p.id_proyecto),0) AS presupuestado,
+       COALESCE((SELECT SUM(pa.costo_presupuestado) FROM presupuesto b JOIN partida pa USING(id_presupuesto) WHERE b.id_proyecto=p.id_proyecto AND b.activo),0) AS presupuestado,
        COALESCE((SELECT SUM(cr.monto) FROM costo_real cr WHERE cr.id_proyecto=p.id_proyecto AND cr.estado='EJECUTADO'),0) AS real,
        p.avance_pct AS avance,p.ubicacion,
        COALESCE((SELECT json_agg(json_build_object('id_partida',pa.id_partida,'descripcion',pa.descripcion,'unidad',pa.unidad,'cantidad',pa.cantidad,'costo_presupuestado',pa.costo_presupuestado,'id_presupuesto',pa.id_presupuesto) ORDER BY pa.id_partida)
-         FROM presupuesto b JOIN partida pa USING(id_presupuesto) WHERE b.id_proyecto=p.id_proyecto),'[]') AS partidas,
+         FROM presupuesto b JOIN partida pa USING(id_presupuesto) WHERE b.id_proyecto=p.id_proyecto AND b.activo),'[]') AS partidas,
        COALESCE((SELECT json_agg(json_build_object('id_costo',cr.id_costo,'descripcion',cr.descripcion,'tipo',cr.tipo,'categoria',cr.categoria,'estado',cr.estado,'monto',cr.monto,'fecha',cr.fecha,'id_partida',cr.id_partida) ORDER BY cr.fecha DESC)
          FROM costo_real cr WHERE cr.id_proyecto=p.id_proyecto),'[]') AS costos
        FROM proyecto p JOIN cliente c USING(id_cliente)
@@ -451,7 +451,7 @@ async function api(req, res, url) {
       `INSERT INTO costo_real(id_proyecto,id_partida,id_usuario,tipo,categoria,estado,monto,descripcion,fecha)
        SELECT $1,$2,$3,$4,$5,$6,$7,$8,COALESCE($9::date,CURRENT_DATE)
        WHERE EXISTS(SELECT 1 FROM proyecto p WHERE p.id_proyecto=$1 AND p.activo AND ($10::boolean OR p.id_jefe=$3))
-         AND ($2::int IS NULL OR EXISTS(SELECT 1 FROM partida pa JOIN presupuesto b USING(id_presupuesto) WHERE pa.id_partida=$2 AND b.id_proyecto=$1))
+         AND ($2::int IS NULL OR EXISTS(SELECT 1 FROM partida pa JOIN presupuesto b USING(id_presupuesto) WHERE pa.id_partida=$2 AND b.id_proyecto=$1 AND b.activo))
        RETURNING id_costo`,
       [id, partidaId, user.id, kind, category, state, amount, description || null, b.fecha ? validDate(b.fecha) : null, user.rol === "ADMINISTRADOR"],
     );
@@ -509,11 +509,19 @@ async function api(req, res, url) {
       `SELECT b.id_presupuesto,b.id_proyecto,p.nombre AS proyecto,b.fecha,b.utilidad_pct,b.total,
        COALESCE(json_agg(json_build_object('id_partida',pa.id_partida,'descripcion',pa.descripcion,'unidad',pa.unidad,'cantidad',pa.cantidad,'costo_unitario_neto',pa.costo_unitario_neto,'costo_presupuestado',pa.costo_presupuestado,'id_apu',pa.id_apu)) FILTER (WHERE pa.id_partida IS NOT NULL),'[]') AS partidas
        FROM presupuesto b JOIN proyecto p USING(id_proyecto) LEFT JOIN partida pa USING(id_presupuesto)
-       WHERE ($1::boolean OR p.id_jefe=$2)
+       WHERE b.activo AND p.activo AND ($1::boolean OR p.id_jefe=$2)
        GROUP BY b.id_presupuesto,p.nombre ORDER BY b.fecha DESC,b.id_presupuesto DESC`,
       [user.rol !== "JEFE_PROYECTO", user.id],
     );
     return send(res, 200, { budgets: q.rows });
+  }
+  if (req.method === "DELETE" && path === "/api/budgets") {
+    requireRole(user, "ADMINISTRADOR", "ENCARGADO_PRESUPUESTOS");
+    const ids = idList((await jsonBody(req)).ids, "presupuestos");
+    const q = await pool.query("UPDATE presupuesto SET activo=FALSE WHERE id_presupuesto=ANY($1::int[]) AND activo RETURNING id_presupuesto", [ids]);
+    if (!q.rowCount) return send(res, 404, { error: "No hay presupuestos activos seleccionados." });
+    await audit(user.id, "BAJA", "presupuesto", null, `${q.rowCount} presupuesto(s) archivado(s)`);
+    return send(res, 200, { eliminados: q.rowCount });
   }
 
   if (req.method === "GET" && path === "/api/audit") {
@@ -573,6 +581,28 @@ async function api(req, res, url) {
     }
     await audit(user.id, "MODIFICACION", "usuario", id, q.rows[0].activo ? "Cuenta activada" : "Cuenta desactivada");
     return send(res, 200, { user: q.rows[0] });
+  }
+  if (req.method === "DELETE" && path === "/api/users") {
+    requireRole(user, "ADMINISTRADOR");
+    const ids = idList((await jsonBody(req)).ids, "usuarios");
+    if (ids.includes(user.id)) return send(res, 400, { error: "No puedes eliminar tu propia cuenta." });
+    const db = await pool.connect();
+    let removed;
+    try {
+      await db.query("BEGIN");
+      await db.query("SELECT pg_advisory_xact_lock(73529041)");
+      const targets = await db.query("SELECT id_usuario,id_rol FROM usuario WHERE id_usuario=ANY($1::int[]) AND id_rol<>5 FOR UPDATE", [ids]);
+      if (targets.rowCount !== ids.length) throw Object.assign(new Error("Una o más cuentas no existen o no se pueden eliminar."), { status: 404 });
+      const lastAdmin = await db.query(
+        "SELECT count(*) AS total FROM usuario WHERE id_rol=4 AND activo AND NOT(id_usuario=ANY($1::int[]))",
+        [ids],
+      );
+      if (Number(lastAdmin.rows[0].total) < 1) throw Object.assign(new Error("Debe quedar al menos un administrador activo."), { status: 409 });
+      removed = await db.query("UPDATE usuario SET activo=FALSE WHERE id_usuario=ANY($1::int[]) AND activo RETURNING id_usuario,email", [ids]);
+      await db.query("COMMIT");
+    } catch (error) { await db.query("ROLLBACK"); throw error; } finally { db.release(); }
+    for (const account of removed.rows) await audit(user.id, "BAJA", "usuario", account.id_usuario, `Cuenta desactivada: ${account.email}`);
+    return send(res, 200, { eliminados: removed.rowCount });
   }
   return send(res, 404, { error: "Ruta API no encontrada." });
 }

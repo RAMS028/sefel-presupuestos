@@ -1,77 +1,69 @@
-# SEFEL · Migración a web
+# SEFEL Web
 
-Este paquete convierte el prototipo React en una aplicación web con API Node.js y PostgreSQL. Conserva el estilo del prototipo y reúne recursos, historial de precios, APU, presupuestos, clientes, proyectos, costos reales, indicadores, usuarios y auditoría.
+SEFEL Web permite administrar recursos y precios, APU, presupuestos, proyectos, costos y usuarios desde un navegador. Usa PostgreSQL para guardar la información.
 
-La interfaz ya no usa cuentas ni datos de demostración guardados en `localStorage`. El navegador se comunica con una API del mismo origen; la API aplica roles, controla la sesión y accede a PostgreSQL. El escritorio Qt no está incluido en este ZIP.
+## Antes de empezar
 
-## Seguridad de entradas y cuentas
+Instala:
 
-- El apartado **Crear usuario** está disponible para administradores. El servidor vuelve a validar nombre, correo, rol y contraseña; no confía en las validaciones del navegador. Las contraseñas se guardan con bcrypt y se aceptan entre 12 caracteres y 72 bytes.
-- La API limita el tamaño del JSON, valida longitud, formato y rango de cada campo, restringe opciones a listas permitidas y usa consultas SQL parametrizadas. Los jefes de proyecto solo consultan o registran avance/costos en proyectos asignados.
-- El inicio de sesión bloquea una cuenta tras cinco claves incorrectas durante 15 minutos y aplica un límite adicional por IP. Las sesiones usan tokens aleatorios almacenados como hash, cookie `HttpOnly`/`SameSite=Lax`, vencimiento por inactividad y vencimiento total.
-- Los cambios requieren el origen exacto de la aplicación y contenido JSON. La API añade encabezados contra contenido ejecutable/incrustado, y la exportación CSV neutraliza texto que podría interpretarse como fórmula.
-- Para producción, usa HTTPS, establece `NODE_ENV=production` y configura el proxy para reemplazar `X-Forwarded-Proto` con el protocolo real. La cookie queda marcada `Secure` en producción. Restringe también el acceso al servidor y a PostgreSQL.
-- `PUBLIC_ORIGIN` debe ser el origen exacto que ve el navegador (incluye protocolo, host y puerto). El modo desarrollo fija `http://127.0.0.1:5173`; producción local usa `http://127.0.0.1:4173`. En un despliegue, cambia el valor al dominio HTTPS público.
-
-Estas medidas son una revisión estática del código, no una certificación de seguridad. Antes de publicar en Internet, realiza análisis de dependencias, pruebas de autorización y una revisión de seguridad independiente. El límite de intentos por IP vive en memoria y se reinicia al reiniciar el proceso; si ejecutas varias instancias, aplica límites compartidos en el proxy.
-
-## Requisitos
-
-- Node.js 20.19 o posterior y pnpm (también sirve npm).
+- Node.js 20.19 o posterior. Esto también instala `npm`.
 - PostgreSQL 14 o posterior.
-- Una cuenta de PostgreSQL dedicada para SEFEL. No uses `postgres` como cuenta de ejecución de la aplicación.
 
-## Instalación en Windows
+## Primera instalación
 
-1. Descomprime el ZIP en una carpeta de trabajo.
-2. Copia `.env.example` como `.env` y ajusta `DATABASE_URL` con la conexión a PostgreSQL.
-3. Instala las dependencias: `pnpm install`.
-4. Prepara el esquema y las columnas web: `pnpm run db:setup`.
-5. Crea el primer administrador: `pnpm run admin:create`. La contraseña se solicita oculta y debe tener al menos 12 caracteres.
-6. Opcional, para una demostración con datos ficticios: `pnpm run seed:demo`.
-7. Desarrollo: `pnpm run dev` y abre la URL que muestra Vite.
-8. Producción local: `pnpm run build` y luego `pnpm start`; abre `http://127.0.0.1:4173`.
+1. Abre esta carpeta en PowerShell.
+2. Copia `.env.example` y llama a la copia `.env`.
+3. Abre `.env` y reemplaza `DATABASE_URL` con los datos de tu PostgreSQL. No compartas ese archivo: contiene la contraseña de la base.
+4. Instala los paquetes:
 
-Los comandos `npm run ...` equivalentes también están disponibles. El archivo `.env` contiene una contraseña de conexión: mantenlo privado y no lo subas a Git.
+   ```powershell
+   npm install
+   ```
 
-## Conectar una base de escritorio existente
+5. Prepara las tablas y columnas web:
 
-`db:setup` detecta si ya existe la tabla `rol`. En una base existente aplica solo la migración web; no vuelve a crear ni borrar las tablas del escritorio. Puedes volver a ejecutarlo después de actualizar el proyecto: agrega de forma idempotente columnas faltantes como `activo` y verifica que `proyecto` y `apu` estén listas. Ejecuta este paso con el dueño del esquema o una cuenta de migración con permisos `ALTER` y `CREATE`. Haz antes un respaldo de la base.
+   ```powershell
+   npm run db:setup
+   ```
 
-La migración agrega roles de administrador/sistema si faltan, bloqueo por intentos, sesiones web, avance y ubicación del proyecto, relación de presupuestos con proyectos, costos reales y auditoría. Los datos existentes se conservan. Los presupuestos antiguos sin proyecto siguen sin proyecto hasta que se asocien manualmente.
+6. Crea el primer administrador:
 
-Para instalaciones nuevas, crea la base vacía y usa una cuenta dedicada como dueña del esquema; luego aplica `db:setup`. Para producción se recomienda separar dueño de esquema y cuenta de ejecución, dando a la última solo `CONNECT`, `USAGE` y permisos `SELECT/INSERT/UPDATE` sobre tablas y secuencias. Después de preparar los permisos, configura su URL en `DATABASE_URL`.
+   ```powershell
+   npm run admin:create
+   ```
 
-## Acceso desde otros equipos
+   La consola te pedirá nombre, correo y contraseña. Usa una contraseña de al menos 12 caracteres.
 
-Por defecto el servidor escucha solo en el equipo local (`HOST=127.0.0.1`). Para uso dentro de una red privada, configura el host de la máquina de servidor, restringe el firewall a la red necesaria y publica la aplicación detrás de HTTPS. Solo entonces configura `HOST=0.0.0.0` y `COOKIE_SECURE=true`. No expongas PostgreSQL directamente a Internet.
+## Abrir SEFEL
 
-Los usuarios pueden acceder desde distintos sistemas y dispositivos con un navegador moderno mientras tengan conexión al servidor. Esta entrega no incluye modo sin conexión ni sincronización offline.
+Inicia la aplicación:
 
-## Roles y sesiones
+```powershell
+npm run dev
+```
 
-- **ADMINISTRADOR:** usuarios, auditoría y administración completa.
-- **ENCARGADO_PRESUPUESTOS:** recursos, precios, APU y presupuestos.
-- **JEFE_PROYECTO:** proyectos, avance y costos reales.
-- **GERENCIA:** indicadores de consulta.
+Espera a que la consola muestre una línea como `Local: http://127.0.0.1:5173/`. **Abre en el navegador exactamente el enlace que aparece junto a `Local` en tu consola.** Déjala abierta mientras uses SEFEL. Para detener el servidor, vuelve a esa consola y presiona `Ctrl+C`.
 
-El servidor valida permisos en cada operación. Las contraseñas se almacenan con bcrypt; cinco intentos fallidos bloquean la cuenta durante 15 minutos. La cookie de sesión es `HttpOnly` y `SameSite=Lax`; la sesión vence después de 30 minutos sin actividad o 8 horas en total.
+## Opcional: datos de ejemplo
 
-## Estructura
+Para cargar recursos y proyectos ficticios:
 
-- `frontend/`: interfaz React y estilos adaptables.
-- `server.mjs`: API REST, sesiones, permisos y entrega de archivos web.
-- `database/001_schema.postgres.sql`: esquema PostgreSQL de referencia incluido en el repositorio.
-- `database/002_web_security.sql`: migración idempotente para bases nuevas o existentes.
-- `database/003_seed_demo.sql`: datos ficticios opcionales, claramente marcados.
-- `scripts/`: preparación de esquema, datos de muestra y creación del primer administrador.
+```powershell
+npm run seed:demo
+```
 
-## Alcance de esta entrega
+No uses esos datos como precios reales.
 
-Incluye una base funcional de autenticación, gestión de usuarios por rol, recursos, historial de precios, APU, presupuestos asociados a proyectos, clientes, costos directos/indirectos y ejecutados/comprometidos, indicadores, auditoría y exportación de presupuestos a CSV. La instalación no importa automáticamente datos ni adjuntos externos; usa la base PostgreSQL existente cuando su esquema es compatible.
+## Si aparece un error de base de datos
 
-Los códigos de recursos se asignan en el servidor según su tipo (`MAT`, `MO`, `EQP` o `HER`) y usan cuatro dígitos correlativos. Los precios deben ser mayores que cero. Las unidades ofrecen opciones recomendadas y permiten escribir otra. Los RUT de proyectos se validan con formato chileno y dígito verificador. En APU, las cantidades del formulario avanzan en pasos de una unidad y se puede desplegar el detalle de componentes.
+- Comprueba que PostgreSQL esté iniciado y que `DATABASE_URL` tenga el usuario, contraseña, puerto y nombre de base correctos.
+- Si el error menciona una columna que no existe, detén la aplicación con `Ctrl+C` y ejecuta de nuevo `npm run db:setup`. Debe conectarse a la misma base que indica `DATABASE_URL`.
+- Si no tienes permiso para modificar tablas, ejecuta `npm run db:setup` con la cuenta dueña del esquema o pide al administrador de la base que lo haga.
 
-La eliminación de recursos, APU y proyectos desde la interfaz archiva el registro para que no aparezca en los catálogos activos; conserva las referencias de presupuestos, costos e historial. La secuencia de presupuestos comienza en 1 si la tabla está vacía. Si ya hay registros, conserva la secuencia para evitar reutilizar identificadores.
+## Datos y permisos
 
-El ZIP incluye el código fuente y las migraciones, no `node_modules`, contraseñas ni un servidor PostgreSQL. La aplicación debe instalarse y configurarse en un servidor para que otros equipos puedan entrar por navegador.
+Los usuarios tienen permisos según su rol. El administrador puede crear cuentas. Al eliminar un usuario, se desactiva su acceso y se conserva su historial de auditoría. Al eliminar un presupuesto, deja de aparecer en la lista, pero sus partidas y costos vinculados se conservan.
+
+Los recursos, APU y proyectos también se archivan en vez de borrarse físicamente. Así se mantienen las referencias que usan los presupuestos y costos anteriores. Los precios deben ser mayores que cero. Las unidades incluyen sugerencias y aceptan valores personalizados.
+
+La aplicación guarda las contraseñas de usuario con hash y limita los intentos de inicio de sesión. Para usarla desde otros equipos o publicarla en Internet, configura un servidor seguro con HTTPS; no expongas PostgreSQL directamente a Internet.
