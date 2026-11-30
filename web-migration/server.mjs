@@ -191,7 +191,7 @@ function requireRole(user, ...allowed) {
 }
 async function api(req, res, url) {
   const path = url.pathname;
-  if (["POST", "PATCH", "DELETE"].includes(req.method)) {
+  if (["POST", "PUT", "PATCH", "DELETE"].includes(req.method)) {
     const origin = req.headers.origin;
     let originValue = "";
     try { originValue = origin ? new URL(origin).origin : ""; } catch {}
@@ -327,7 +327,7 @@ async function api(req, res, url) {
     requireRole(user, "ADMINISTRADOR", "ENCARGADO_PRESUPUESTOS");
     const q = await pool.query(
       `SELECT a.id_apu,a.nombre,a.unidad,
-       COALESCE(json_agg(json_build_object('id_recurso',r.id_recurso,'codigo',r.codigo,'descripcion',r.descripcion,'unidad',r.unidad,'cantidad',d.cantidad,'precio',r.precio_vigente) ORDER BY r.codigo) FILTER (WHERE r.id_recurso IS NOT NULL),'[]') AS items,
+       COALESCE(json_agg(json_build_object('id_recurso',r.id_recurso,'codigo',r.codigo,'descripcion',r.descripcion,'unidad',r.unidad,'tipo',r.tipo,'cantidad',d.cantidad,'precio',r.precio_vigente) ORDER BY r.tipo,r.codigo) FILTER (WHERE r.id_recurso IS NOT NULL),'[]') AS items,
        COALESCE(SUM(d.cantidad*r.precio_vigente),0) AS costo_unitario
        FROM apu a LEFT JOIN apu_detalle d USING(id_apu) LEFT JOIN recurso r USING(id_recurso)
        WHERE a.activo GROUP BY a.id_apu ORDER BY a.id_apu`,
@@ -338,13 +338,12 @@ async function api(req, res, url) {
     requireRole(user, "ADMINISTRADOR", "ENCARGADO_PRESUPUESTOS");
     const b = await jsonBody(req);
     const name = textField(b.nombre, "Nombre de APU", 150);
-    const unit = textField(b.unidad, "Unidad", 15);
     const items = Array.isArray(b.items) ? b.items : [];
     if (items.length < 1 || items.length > 100) return send(res, 400, { error: "Una APU debe tener entre 1 y 100 recursos." });
     const db = await pool.connect();
     try {
       await db.query("BEGIN");
-      const a = await db.query("INSERT INTO apu(nombre,unidad) VALUES($1,$2) RETURNING id_apu", [name, unit]);
+      const a = await db.query("INSERT INTO apu(nombre,unidad) VALUES($1,'un') RETURNING id_apu", [name]);
       const ids = new Set();
       for (const item of items) {
         if (!item || typeof item !== "object" || Array.isArray(item)) throw Object.assign(new Error("Componente APU no válido."), { status: 400 });
@@ -361,6 +360,40 @@ async function api(req, res, url) {
       await db.query("COMMIT");
       await audit(user.id, "ALTA", "apu", a.rows[0].id_apu, name);
       return send(res, 201, { id: a.rows[0].id_apu });
+    } catch (e) { await db.query("ROLLBACK"); throw e; } finally { db.release(); }
+  }
+
+  const apuMatch = path.match(/^\/api\/apus\/(\d+)$/);
+  if (req.method === "PUT" && apuMatch) {
+    requireRole(user, "ADMINISTRADOR", "ENCARGADO_PRESUPUESTOS");
+    const id = positiveId(apuMatch[1], "APU");
+    const b = await jsonBody(req);
+    const name = textField(b.nombre, "Nombre de APU", 150);
+    const items = Array.isArray(b.items) ? b.items : [];
+    if (items.length < 1 || items.length > 100) return send(res, 400, { error: "Una APU debe tener entre 1 y 100 recursos." });
+    const db = await pool.connect();
+    try {
+      await db.query("BEGIN");
+      const current = await db.query("SELECT id_apu FROM apu WHERE id_apu=$1 AND activo FOR UPDATE", [id]);
+      if (!current.rowCount) throw Object.assign(new Error("No se encontró la APU activa."), { status: 404 });
+      await db.query("UPDATE apu SET nombre=$1 WHERE id_apu=$2", [name, id]);
+      await db.query("DELETE FROM apu_detalle WHERE id_apu=$1", [id]);
+      const ids = new Set();
+      for (const item of items) {
+        if (!item || typeof item !== "object" || Array.isArray(item)) throw Object.assign(new Error("Componente APU no válido."), { status: 400 });
+        const resourceId = positiveId(item.id_recurso, "Recurso");
+        if (ids.has(resourceId)) throw Object.assign(new Error("No repitas recursos en una misma APU."), { status: 400 });
+        ids.add(resourceId);
+        const quantity = numericField(item.cantidad, "Cantidad", { min: 0.0001, max: 9999999999.9999, scale: 4, allowZero: false });
+        const added = await db.query(
+          "INSERT INTO apu_detalle(id_apu,id_recurso,cantidad) SELECT $1,$2,$3 WHERE EXISTS(SELECT 1 FROM recurso WHERE id_recurso=$2 AND activo) RETURNING id_apu_detalle",
+          [id, resourceId, quantity],
+        );
+        if (!added.rowCount) throw Object.assign(new Error("Solo se pueden agregar recursos activos a una APU."), { status: 400 });
+      }
+      await db.query("COMMIT");
+      await audit(user.id, "MODIFICACION", "apu", id, name);
+      return send(res, 200, { id });
     } catch (e) { await db.query("ROLLBACK"); throw e; } finally { db.release(); }
   }
 
@@ -534,11 +567,11 @@ async function api(req, res, url) {
   if (req.method === "GET" && path === "/api/budgets") {
     requireRole(user, "ADMINISTRADOR", "ENCARGADO_PRESUPUESTOS", "GERENCIA", "JEFE_PROYECTO");
     const q = await pool.query(
-      `SELECT b.id_presupuesto,b.id_proyecto,p.nombre AS proyecto,b.fecha,b.utilidad_pct,b.total,
+      `SELECT b.id_presupuesto,b.id_proyecto,p.nombre AS proyecto,c.nombre AS cliente,c.rut AS rut_cliente,p.ubicacion,b.fecha,b.utilidad_pct,b.total,
        COALESCE(json_agg(json_build_object('id_partida',pa.id_partida,'descripcion',pa.descripcion,'unidad',pa.unidad,'cantidad',pa.cantidad,'costo_unitario_neto',pa.costo_unitario_neto,'costo_presupuestado',pa.costo_presupuestado,'id_apu',pa.id_apu)) FILTER (WHERE pa.id_partida IS NOT NULL),'[]') AS partidas
-       FROM presupuesto b JOIN proyecto p USING(id_proyecto) LEFT JOIN partida pa USING(id_presupuesto)
+       FROM presupuesto b JOIN proyecto p USING(id_proyecto) JOIN cliente c USING(id_cliente) LEFT JOIN partida pa USING(id_presupuesto)
        WHERE b.activo AND p.activo AND ($1::boolean OR p.id_jefe=$2)
-       GROUP BY b.id_presupuesto,p.nombre ORDER BY b.fecha DESC,b.id_presupuesto DESC`,
+       GROUP BY b.id_presupuesto,p.nombre,c.nombre,c.rut,p.ubicacion ORDER BY b.fecha DESC,b.id_presupuesto DESC`,
       [user.rol !== "JEFE_PROYECTO", user.id],
     );
     return send(res, 200, { budgets: q.rows });
