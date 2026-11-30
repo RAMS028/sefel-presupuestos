@@ -1,7 +1,9 @@
+// Interfaz web de SEFEL: componentes React, utilidades de exportación y llamadas a la API.
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles.css";
 
+// Rutas visibles del menú; App las filtra según los permisos que devuelve el servidor.
 const nav = [
   ["dashboard", "Resumen", "01"], ["resources", "Recursos y precios", "02"],
   ["apus", "Análisis APU", "03"], ["budgets", "Presupuestos", "04"],
@@ -11,11 +13,14 @@ const roleTitle = {
   ADMINISTRADOR: "Administrador", ENCARGADO_PRESUPUESTOS: "Encargado de presupuestos",
   JEFE_PROYECTO: "Jefe de proyecto", GERENCIA: "Gerencia", SISTEMA: "Sistema",
 };
+// Formateadores para moneda y diferencias: ahorro queda positivo; sobrecosto queda negativo.
 const clp = (v) => new Intl.NumberFormat("es-CL", { style: "currency", currency: "CLP", maximumFractionDigits: 0 }).format(Number(v || 0));
 const signedClp = (v) => `${Number(v) > 0 ? "+" : Number(v) < 0 ? "−" : ""}${clp(Math.abs(Number(v || 0)))}`;
 const today = () => new Date().toISOString().slice(0, 10);
+// Tabla y funciones CRC32 utilizadas para empaquetar los libros XLSX sin una dependencia adicional.
 const crcTable = Uint32Array.from({ length: 256 }, (_, value) => { let crc = value; for (let bit = 0; bit < 8; bit += 1) crc = crc & 1 ? 0xedb88320 ^ (crc >>> 1) : crc >>> 1; return crc >>> 0; });
 function crc32(bytes) { let crc = 0xffffffff; for (const byte of bytes) crc = crcTable[(crc ^ byte) & 0xff] ^ (crc >>> 8); return (crc ^ 0xffffffff) >>> 0; }
+// Construye un archivo ZIP sin compresión; XLSX es un contenedor ZIP con varios XML.
 function zipStore(files) {
   const encoder = new TextEncoder(); const localParts = []; const centralParts = []; let offset = 0;
   const u16 = (view, index, value) => view.setUint16(index, value, true);
@@ -35,6 +40,7 @@ function zipStore(files) {
   u32(ev, 0, 0x06054b50); u16(ev, 4, 0); u16(ev, 6, 0); u16(ev, 8, files.length); u16(ev, 10, files.length); u32(ev, 12, centralSize); u32(ev, 16, offset); u16(ev, 20, 0);
   return new Blob([...localParts, ...centralParts, end], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
 }
+// Convierte una matriz de datos a una hoja XLSX y escapa XML antes de escribir celdas.
 function exportGridXlsx(rows, sheetName, filename) {
   const escapeXml = (value) => String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&apos;");
   const columnName = (number) => { let name = ""; for (let n = number; n > 0; n = Math.floor((n - 1) / 26)) name = String.fromCharCode(65 + ((n - 1) % 26)) + name; return name; };
@@ -48,13 +54,16 @@ function exportGridXlsx(rows, sheetName, filename) {
   ];
   const url = URL.createObjectURL(zipStore(xmlFiles)); const link = document.createElement("a"); link.href = url; link.download = filename; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+// Exporta el presupuesto y sus partidas como una hoja Excel que abre Excel o LibreOffice.
 function exportBudgetXlsx(budget) {
   const rows = [["Presupuesto SEFEL"], ["Número", budget.id_presupuesto], ["Proyecto", budget.proyecto], ["Fecha", budget.fecha], ["Utilidad (%)", Number(budget.utilidad_pct)], [], ["Partida", "Unidad", "Cantidad", "Costo unitario", "Costo total"], ...budget.partidas.map((item) => [item.descripcion, item.unidad, Number(item.cantidad), Number(item.costo_unitario_neto), Number(item.costo_presupuestado)]), ["Total", "", "", "", Number(budget.total)]];
   exportGridXlsx(rows, "Presupuesto", `SEFEL-presupuesto-${budget.id_presupuesto}.xlsx`);
 }
+// Mantiene el orden y los nombres de las familias de recursos usados en fichas APU.
 const resourceTypeOrder = ["MATERIAL", "MANO_OBRA", "EQUIPO", "HERRAMIENTA"];
 const resourceTypeLabels = { MATERIAL: "Materiales", MANO_OBRA: "Mano de obra", EQUIPO: "Máquinas y equipos", HERRAMIENTA: "Herramientas" };
 const resourceTypeLabel = (type) => resourceTypeLabels[type] || "Otros recursos";
+// Prepara filas agrupadas por tipo y calcula subtotales desde cantidad por precio vigente.
 function apuRows(apu) {
   const rows = [["ANÁLISIS DE PRECIOS UNITARIOS"], ["Partida", apu.nombre], [], ["Tipo de recurso", "Código", "Descripción", "Unidad", "Cantidad", "Precio unitario", "Subtotal"]];
   for (const type of resourceTypeOrder) {
@@ -67,12 +76,15 @@ function apuRows(apu) {
   rows.push([], ["COSTO DIRECTO UNITARIO", "", "", "", "", "", Number(apu.costo_unitario)]);
   return rows;
 }
+// Descarga una ficha Excel del análisis APU con subtotales por familia de recursos.
 function exportApuXlsx(apu) {
   exportGridXlsx(apuRows(apu), "Análisis APU", `SEFEL-APU-${apu.id_apu}.xlsx`);
 }
+// Evita que nombres de proyecto, partidas o recursos se interpreten como HTML en documentos impresos.
 function htmlEscape(value) {
   return String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;");
 }
+// Abre una vista imprimible; el navegador permite guardar ese documento como PDF.
 function printDocument(title, body) {
   const popup = window.open("", "_blank", "width=1000,height=800");
   if (!popup) { window.alert("Permite las ventanas emergentes para generar el documento PDF."); return; }
@@ -82,11 +94,13 @@ function printDocument(title, body) {
   </style></head><body>${body}<div class="actions"><button onclick="window.print()">Imprimir / Guardar como PDF</button></div><script>window.addEventListener('load',()=>setTimeout(()=>window.print(),250))</script></body></html>`);
   popup.document.close();
 }
+// Presenta partidas, cliente y total del presupuesto en el formato imprimible de cotización/cambio.
 function exportBudgetChangePdf(budget) {
   const rows = budget.partidas.map((item) => `<tr><td>${htmlEscape(item.descripcion)}</td><td class="num">${Number(item.cantidad).toLocaleString("es-CL")}</td><td>${htmlEscape(item.unidad)}</td><td class="num">${clp(item.costo_unitario_neto)}</td><td class="num">${clp(item.costo_presupuestado)}</td></tr>`).join("");
   const body = `<header class="head"><div><div class="brand">SEFEL LTDA.</div><div class="muted">CONTROL DE COSTOS · COTIZACIÓN</div></div><div style="text-align:right"><div class="document-title">Boleta de cambio de presupuesto</div><b>N.º ${htmlEscape(budget.id_presupuesto)}</b><div class="muted">${new Date(budget.fecha).toLocaleDateString("es-CL")}</div></div></header><section class="meta"><div><b>Proyecto</b>${htmlEscape(budget.proyecto)}</div><div><b>Cliente</b>${htmlEscape(budget.cliente || "No informado")}</div><div><b>RUT cliente</b>${htmlEscape(budget.rut_cliente || "No informado")}</div><div><b>Ubicación</b>${htmlEscape(budget.ubicacion || "No informada")}</div><div><b>Detalle</b>${budget.partidas.length} partida(s)</div><div><b>Utilidad aplicada</b>${htmlEscape(budget.utilidad_pct)}%</div></section><table><thead><tr><th>Descripción</th><th class="num">Cantidad</th><th>Unidad</th><th class="num">Valor unitario</th><th class="num">Valor total</th></tr></thead><tbody>${rows}</tbody></table><section class="total"><div><span>Total del presupuesto</span><b>${clp(budget.total)}</b></div><div class="grand"><span>Total</span><span>${clp(budget.total)}</span></div></section><div class="signatures"><div>____________________________<br><b>Firma de la empresa</b></div><div>____________________________<br><b>Firma del cliente</b></div></div><p class="note">Documento generado desde SEFEL. Los montos corresponden al total registrado; impuestos no desglosados.</p>`;
   printDocument(`Boleta de cambio de presupuesto ${budget.id_presupuesto}`, body);
 }
+// Genera una ficha imprimible del APU con recursos y subtotales separados por tipo.
 function exportApuPdf(apu) {
   const sections = resourceTypeOrder.map((type) => {
     const items = apu.items.filter((item) => item.tipo === type);
@@ -105,6 +119,7 @@ const unitOptions = {
 };
 const apuUnitOptions = ["un", "m", "m2", "m3", "cm", "mm", "kg", "g", "t", "l", "ml", "hora", "jornada", "día", "mes", "saco", "bolsa", "set"];
 const defaultUnit = (type) => unitOptions[type]?.[0] || "un";
+// Normaliza la escritura visual del RUT; la validación del dígito verificador vive en el servidor.
 function formatRutInput(value) {
   const raw = value.replace(/[^0-9kK]/g, "").toUpperCase().slice(0, 9);
   if (raw.length < 2) return raw;
@@ -112,6 +127,7 @@ function formatRutInput(value) {
   return `${body}-${raw.slice(-1)}`;
 }
 
+// Centraliza JSON, cookies de sesión y errores HTTP para todas las pantallas.
 async function request(path, options = {}) {
   const response = await fetch(`/api${path}`, {
     credentials: "same-origin",
@@ -124,6 +140,7 @@ async function request(path, options = {}) {
   return data;
 }
 
+// Controla la sesión, el menú autorizado y la navegación principal.
 function App() {
   const [user, setUser] = useState(null);
   const [checking, setChecking] = useState(true);
@@ -176,6 +193,7 @@ function App() {
   </div>;
 }
 
+// Formulario de acceso; nunca almacena la contraseña en el navegador.
 function Login({ onLogin, busy, notice }) {
   const [email, setEmail] = useState(""); const [password, setPassword] = useState("");
   return <div className="login-shell">
@@ -184,10 +202,12 @@ function Login({ onLogin, busy, notice }) {
   </div>;
 }
 
+// Piezas comunes de presentación para conservar títulos y métricas consistentes.
 function PageHeading({ eyebrow, title, description, action }) { return <div className="page-heading"><div><span className="eyebrow">{eyebrow}</span><h2>{title}</h2>{description && <p className="muted">{description}</p>}</div>{action}</div>; }
 function Metric({ label, value, note, dark = false, accent = false, positive = false }) { return <article className={`metric ${dark ? "dark" : ""} ${accent ? "accent" : ""} ${positive ? "positive" : ""}`}><span>{label}</span><b>{value}</b>{note && <small>{note}</small>}</article>; }
 function Empty({ text = "Todavía no hay registros." }) { return <div className="empty">{text}</div>; }
 function Panel({ title, action, children, className = "" }) { return <article className={`panel ${className}`}><div className="panel-head"><h3>{title}</h3>{action}</div>{children}</article>; }
+// Diálogo reutilizable: cierra con Escape, botón de cierre o clic en el fondo.
 function Modal({ title, onClose, children, wide = false, className = "" }) {
   useEffect(() => {
     const closeOnEscape = (event) => { if (event.key === "Escape") onClose(); };
@@ -205,6 +225,7 @@ function Button({ children, onClick, type = "button", secondary = false, disable
 function formatRole(role) { return roleTitle[role] || role; }
 function moneyPct(n, total) { return total ? `${((n / total) * 100).toFixed(1)}%` : "0%"; }
 
+// Resumen de proyectos, costos y accesos que el rol actual puede utilizar.
 function Dashboard({ go, user, notify }) {
   const [projects, setProjects] = useState([]); const [loading, setLoading] = useState(true);
   useEffect(() => { request("/projects").then((d) => setProjects(d.projects)).catch((e) => notify({ kind: "error", text: e.message })).finally(() => setLoading(false)); }, []);
@@ -216,6 +237,7 @@ function Dashboard({ go, user, notify }) {
   </>;
 }
 
+// Catálogo de recursos, precios vigentes, historial y operaciones de alta/baja.
 function Resources({ notify }) {
   const [resources, setResources] = useState([]);
   const [query, setQuery] = useState("");
@@ -288,6 +310,7 @@ function Resources({ notify }) {
   </>;
 }
 
+// Crea y mantiene APU; la ficha agrupa materiales, mano de obra, equipos y herramientas.
 function Apus({ notify }) {
   const [apus, setApus] = useState([]);
   const [resources, setResources] = useState([]);
@@ -362,6 +385,7 @@ function Apus({ notify }) {
   </>;
 }
 
+// Administra proyectos, avance y costos; las diferencias comparan lo esperado con lo ejecutado.
 function Projects({ user, notify }) {
   const [projects, setProjects] = useState([]);
   const [selected, setSelected] = useState(null);
@@ -406,6 +430,7 @@ function Projects({ user, notify }) {
   </>;
 }
 
+// Crea presupuestos a partir de APU y ofrece exportación CSV, XLSX y documento imprimible.
 function Budgets({ notify }) {
   const [projects, setProjects] = useState([]); const [apus, setApus] = useState([]); const [budgets, setBudgets] = useState([]); const [selectedIds, setSelectedIds] = useState([]); const [projectId, setProjectId] = useState(""); const [margin, setMargin] = useState("20"); const [lines, setLines] = useState([{ id_apu: "", cantidad: "1" }]);
   const load = () => Promise.all([request("/projects"), request("/apus"), request("/budgets")]).then(([p, a, b]) => { setProjects(p.projects); setApus(a.apus); setBudgets(b.budgets); }).catch((e) => notify({ kind: "error", text: e.message }));
@@ -424,6 +449,7 @@ function Budgets({ notify }) {
   </>;
 }
 
+// Compara el presupuesto acumulado con los costos ejecutados por proyecto.
 function Indicators({ notify }) {
   const [projects, setProjects] = useState([]);
   useEffect(() => { request("/projects").then((d) => setProjects(d.projects)).catch((e) => notify({ kind: "error", text: e.message })); }, []);
@@ -431,12 +457,14 @@ function Indicators({ notify }) {
   return <><PageHeading eyebrow="CONTROL Y DESEMPEÑO" title="Indicadores" description="Compara lo ejecutado con el presupuesto disponible de cada proyecto." /><div className="metrics"><Metric label="PROYECTOS ACTIVOS" value={projects.filter((p) => p.estado !== "CERRADO").length} note="En cartera, sin cerrar" /><Metric label="PRESUPUESTO TOTAL" value={clp(totalBudget)} /><Metric label="COSTO REAL" value={clp(totalReal)} dark /><Metric label="CONSUMO" value={moneyPct(totalReal, totalBudget)} note="Costo real / presupuesto" accent={totalBudget > 0 && totalReal > totalBudget} /></div><Panel title="Desempeño por proyecto">{projects.length ? <div className="table-wrap"><table><thead><tr><th>Proyecto</th><th>Estado</th><th className="numeric">Presupuesto</th><th className="numeric">Real</th><th className="numeric">Desviación</th><th>Consumo</th></tr></thead><tbody>{projects.map((p) => { const variance = Number(p.presupuestado) - Number(p.real); return <tr key={p.id_proyecto}><td><b>{p.nombre}</b><small>{p.cliente}</small></td><td><span className="badge">{p.estado.replaceAll("_", " ")}</span></td><td className="numeric">{clp(p.presupuestado)}</td><td className="numeric">{clp(p.real)}</td><td className={`numeric ${variance < 0 ? "negative" : "positive"}`}>{signedClp(variance)}</td><td><div className="progress"><i style={{ width: `${Math.max(0, Math.min(100, Number(p.presupuestado) ? Number(p.real) / Number(p.presupuestado) * 100 : 0))}%` }} /></div>{moneyPct(p.real, p.presupuestado)}</td></tr>; })}</tbody></table></div> : <Empty />}</Panel></>;
 }
 
+// Presenta eventos de auditoría registrados por la API; no modifica el historial.
 function Audit({ notify }) {
   const [events, setEvents] = useState([]);
   useEffect(() => { request("/audit").then((d) => setEvents(d.events)).catch((e) => notify({ kind: "error", text: e.message })); }, []);
   return <><PageHeading eyebrow="TRAZABILIDAD" title="Auditoría" description="Historial de accesos y operaciones registradas por el servidor." /><Panel title={`Eventos recientes · ${events.length}`}>{events.length ? <div className="table-wrap"><table><thead><tr><th>Fecha</th><th>Usuario</th><th>Acción</th><th>Entidad</th><th>Detalle</th></tr></thead><tbody>{events.map((e) => <tr key={e.id_auditoria}><td>{new Date(e.fecha).toLocaleString("es-CL")}</td><td>{e.nombre}<small>{e.email}</small></td><td><span className="badge">{e.accion}</span></td><td>{e.entidad || "—"} {e.id_entidad || ""}</td><td>{e.detalle || "—"}</td></tr>)}</tbody></table></div> : <Empty text="No hay eventos registrados." />}</Panel></>;
 }
 
+// Administración de cuentas, roles, activación y baja lógica de usuarios.
 function Users({ user, notify }) {
   const [users, setUsers] = useState([]); const [selectedIds, setSelectedIds] = useState([]); const [form, setForm] = useState({ nombre: "", email: "", password: "", rol: "ENCARGADO_PRESUPUESTOS" }); const [saving, setSaving] = useState(false);
   const load = () => request("/users").then((d) => setUsers(d.users)).catch((e) => notify({ kind: "error", text: e.message }));

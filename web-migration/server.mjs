@@ -1,3 +1,4 @@
+// API de SEFEL y servidor de archivos estáticos. La base de datos y credenciales vienen de variables de entorno.
 import http from "node:http";
 import { readFile, stat } from "node:fs/promises";
 import { createHash, randomBytes } from "node:crypto";
@@ -7,6 +8,7 @@ import bcrypt from "bcryptjs";
 import pg from "pg";
 
 const { Pool } = pg;
+// Rutas y límites de sesión centralizados para que desarrollo y producción compartan el mismo servidor.
 const root = fileURLToPath(new URL(".", import.meta.url));
 const publicDir = resolve(root, "frontend/dist");
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: Number(process.env.DB_POOL_SIZE || 10) });
@@ -20,6 +22,7 @@ const loginAttemptsByIp = new Map();
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_MAX_ATTEMPTS = 30;
 
+// Los permisos de esta lista son la autoridad del servidor; ocultar pestañas no reemplaza esta validación.
 const roleNames = {
   1: "ENCARGADO_PRESUPUESTOS", 2: "JEFE_PROYECTO", 3: "GERENCIA", 4: "ADMINISTRADOR", 5: "SISTEMA",
 };
@@ -33,11 +36,13 @@ const permissions = {
   SISTEMA: [],
 };
 
+// Respuesta JSON uniforme con encabezados de seguridad y estado HTTP explícito.
 function send(res, status, data, headers = {}) {
   const body = JSON.stringify(data);
   res.writeHead(status, { ...securityHeaders, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...headers });
   res.end(body);
 }
+// Reduce contenido incrustado, MIME sniffing y uso del sitio desde marcos externos.
 const securityHeaders = {
   "X-Content-Type-Options": "nosniff",
   "X-Frame-Options": "DENY",
@@ -45,6 +50,7 @@ const securityHeaders = {
   "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
   "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
 };
+// Lectura acotada de cookies; las sesiones se guardan en PostgreSQL, no en memoria del proceso.
 function cookie(req, key) {
   const raw = req.headers.cookie || "";
   const part = raw.split(";").map((x) => x.trim()).find((x) => x.startsWith(`${key}=`));
@@ -55,6 +61,7 @@ function setSessionCookie(res, token, maxAge) {
 }
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 
+// Acepta solo cuerpos JSON de tamaño limitado para proteger rutas de escritura.
 async function jsonBody(req) {
   const chunks = [];
   let size = 0;
@@ -71,6 +78,7 @@ async function jsonBody(req) {
   catch { throw Object.assign(new Error("El JSON enviado no es válido."), { status: 400 }); }
 }
 
+// Valida texto del lado servidor; toda entrada del navegador se considera no confiable.
 function textField(value, label, max, { required = true } = {}) {
   if (value == null && !required) return "";
   if (typeof value !== "string") throw Object.assign(new Error(`${label} no es válido.`), { status: 400 });
@@ -80,6 +88,7 @@ function textField(value, label, max, { required = true } = {}) {
   }
   return text;
 }
+// Convierte y limita números antes de enviarlos a consultas y cálculos monetarios.
 function numericField(value, label, { min = 0, max = 99999999999999.99, scale = 4, allowZero = true } = {}) {
   const raw = typeof value === "number" ? String(value) : value;
   const normalized = typeof raw === "string" ? raw.trim() : "";
@@ -92,6 +101,7 @@ function numericField(value, label, { min = 0, max = 99999999999999.99, scale = 
   }
   return number;
 }
+// Rechaza identificadores que no sean enteros positivos.
 function positiveId(value, label = "Identificador") {
   const raw = typeof value === "number" ? String(value) : value;
   if (typeof raw !== "string" || !/^[1-9]\d*$/.test(raw) || !Number.isSafeInteger(Number(raw))) {
@@ -105,6 +115,7 @@ function idList(value, label) {
   }
   return [...new Set(value.map((item) => positiveId(item, label)))];
 }
+// Asigna el siguiente código bajo bloqueo transaccional para evitar códigos repetidos.
 async function nextResourceCode(db, type) {
   const prefix = resourcePrefixes[type];
   if (!prefix) throw Object.assign(new Error("Tipo de recurso no válido."), { status: 400 });
@@ -121,6 +132,7 @@ async function nextResourceCode(db, type) {
   if (next > 9999) throw Object.assign(new Error(`Se agotaron los códigos disponibles para ${prefix}.`), { status: 409 });
   return code;
 }
+// Calcula el dígito verificador chileno con módulo 11.
 function isValidRut(value) {
   if (!/^\d{1,2}(?:\.\d{3}){2}-[\dK]$/.test(value)) return false;
   const [body, digit] = value.replaceAll(".", "").split("-");
@@ -134,6 +146,7 @@ function isValidRut(value) {
   const expected = remainder === 11 ? "0" : remainder === 10 ? "K" : String(remainder);
   return digit === expected;
 }
+// Comprueba fechas de calendario en formato ISO antes de persistirlas.
 function validDate(value, label = "Fecha") {
   const text = textField(value, label, 10);
   const date = /^\d{4}-\d{2}-\d{2}$/.test(text) ? new Date(`${text}T00:00:00.000Z`) : null;
@@ -142,6 +155,7 @@ function validDate(value, label = "Fecha") {
   }
   return text;
 }
+// Limita intentos de acceso por IP en una ventana temporal; la cuenta también tiene bloqueo en BD.
 function checkLoginRate(req) {
   const ip = req.socket.remoteAddress || "unknown";
   const now = Date.now();
@@ -159,6 +173,7 @@ function checkLoginRate(req) {
   return bucket.count <= LOGIN_MAX_ATTEMPTS;
 }
 
+// Registra quién realizó una acción; las tablas SQL protegen estos eventos contra edición/borrado.
 async function audit(userId, action, entity = null, entityId = null, detail = "") {
   if (!userId) return;
   await pool.query(
@@ -167,6 +182,7 @@ async function audit(userId, action, entity = null, entityId = null, detail = ""
   );
 }
 
+// Valida hash, vencimiento e inactividad de sesión y refresca su última actividad.
 async function currentUser(req) {
   const token = cookie(req, "sefel_session");
   if (!token) return null;
@@ -189,8 +205,10 @@ async function currentUser(req) {
 function requireRole(user, ...allowed) {
   if (!user || !allowed.includes(user.rol)) throw Object.assign(new Error("No tienes permiso para esta acción."), { status: 403 });
 }
+// Enrutador API: cada ruta valida sesión, rol, formato de entrada y relaciones de base de datos.
 async function api(req, res, url) {
   const path = url.pathname;
+  // Las escrituras exigen origen conocido y JSON para reducir CSRF y entradas ambiguas.
   if (["POST", "PUT", "PATCH", "DELETE"].includes(req.method)) {
     const origin = req.headers.origin;
     let originValue = "";
@@ -200,11 +218,13 @@ async function api(req, res, url) {
     if (String(req.headers["content-type"] || "").split(";")[0].trim().toLowerCase() !== "application/json") return send(res, 415, { error: "Se requiere application/json." });
   }
 
+  // Verifica que el proceso pueda consultar PostgreSQL.
   if (req.method === "GET" && path === "/api/health") {
     await pool.query("SELECT 1");
     return send(res, 200, { ok: true });
   }
 
+  // Inicio de sesión: frena abuso, comprueba hash, registra intentos y crea token aleatorio.
   if (req.method === "POST" && path === "/api/auth/login") {
     if (!checkLoginRate(req)) return send(res, 429, { error: "Demasiados intentos desde este equipo. Espera unos minutos e inténtalo otra vez." }, { "Retry-After": "900" });
     const body = await jsonBody(req);
@@ -239,6 +259,7 @@ async function api(req, res, url) {
     return send(res, 200, { user: { id: account.id_usuario, nombre: account.nombre, email: account.email, rol: account.rol, permissions: permissions[account.rol] ?? [] } });
   }
 
+  // Revoca el token persistido y elimina la cookie del navegador.
   if (req.method === "POST" && path === "/api/auth/logout") {
     const token = cookie(req, "sefel_session");
     if (token) {
@@ -253,6 +274,7 @@ async function api(req, res, url) {
   if (!user) return send(res, 401, { error: "Tu sesión venció. Inicia sesión nuevamente." });
   if (req.method === "GET" && path === "/api/auth/me") return send(res, 200, { user });
 
+  // Catálogo de recursos y su precio vigente; historial se consulta en una ruta separada.
   if (req.method === "GET" && path === "/api/resources") {
     requireRole(user, "ADMINISTRADOR", "ENCARGADO_PRESUPUESTOS");
     const q = await pool.query(
@@ -262,11 +284,13 @@ async function api(req, res, url) {
     );
     return send(res, 200, { resources: q.rows });
   }
+  // Vista previa del próximo código; el alta vuelve a reservarlo bajo un bloqueo.
   if (req.method === "GET" && path === "/api/resources/next-code") {
     requireRole(user, "ADMINISTRADOR", "ENCARGADO_PRESUPUESTOS");
     const type = textField(url.searchParams.get("tipo"), "Tipo", 15).toUpperCase();
     return send(res, 200, { codigo: await nextResourceCode(pool, type) });
   }
+  // Historial de solo lectura: cada cambio conserva precio anterior, nuevo, fecha y usuario.
   const historyMatch = path.match(/^\/api\/resources\/(\d+)\/history$/);
   if (req.method === "GET" && historyMatch) {
     requireRole(user, "ADMINISTRADOR", "ENCARGADO_PRESUPUESTOS");
@@ -277,6 +301,7 @@ async function api(req, res, url) {
     );
     return send(res, 200, { history: q.rows });
   }
+  // Crea el recurso y su primer registro de precio dentro de la misma transacción.
   if (req.method === "POST" && path === "/api/resources") {
     requireRole(user, "ADMINISTRADOR", "ENCARGADO_PRESUPUESTOS");
     const b = await jsonBody(req);
@@ -297,6 +322,7 @@ async function api(req, res, url) {
       return send(res, 201, { resource: created.rows[0], codigo: code });
     } catch (e) { await db.query("ROLLBACK"); throw e; } finally { db.release(); }
   }
+  // Baja lógica para no romper referencias históricas de APU y precios.
   if (req.method === "DELETE" && path === "/api/resources") {
     requireRole(user, "ADMINISTRADOR", "ENCARGADO_PRESUPUESTOS");
     const ids = idList((await jsonBody(req)).ids, "recursos");
@@ -304,6 +330,7 @@ async function api(req, res, url) {
     await audit(user.id, "BAJA", "recurso", null, `${q.rowCount} recurso(s) archivado(s)`);
     return send(res, 200, { eliminados: q.rowCount });
   }
+  // Actualiza precio vigente y agrega una fila inmutable al historial.
   const priceMatch = path.match(/^\/api\/resources\/(\d+)\/price$/);
   if (req.method === "PATCH" && priceMatch) {
     requireRole(user, "ADMINISTRADOR", "ENCARGADO_PRESUPUESTOS");
@@ -323,6 +350,7 @@ async function api(req, res, url) {
     } catch (e) { await db.query("ROLLBACK"); throw e; } finally { db.release(); }
   }
 
+  // Devuelve cada APU con sus recursos agrupables, unidades, cantidades y precios actuales.
   if (req.method === "GET" && path === "/api/apus") {
     requireRole(user, "ADMINISTRADOR", "ENCARGADO_PRESUPUESTOS");
     const q = await pool.query(
@@ -334,6 +362,7 @@ async function api(req, res, url) {
     );
     return send(res, 200, { apus: q.rows });
   }
+  // Alta transaccional: una APU se guarda solo si todos sus recursos están activos y son válidos.
   if (req.method === "POST" && path === "/api/apus") {
     requireRole(user, "ADMINISTRADOR", "ENCARGADO_PRESUPUESTOS");
     const b = await jsonBody(req);
@@ -363,6 +392,7 @@ async function api(req, res, url) {
     } catch (e) { await db.query("ROLLBACK"); throw e; } finally { db.release(); }
   }
 
+  // Edición transaccional: reemplaza nombre y componentes juntos o revierte la operación completa.
   const apuMatch = path.match(/^\/api\/apus\/(\d+)$/);
   if (req.method === "PUT" && apuMatch) {
     requireRole(user, "ADMINISTRADOR", "ENCARGADO_PRESUPUESTOS");
@@ -397,6 +427,7 @@ async function api(req, res, url) {
     } catch (e) { await db.query("ROLLBACK"); throw e; } finally { db.release(); }
   }
 
+  // Baja lógica de APU; las partidas ya emitidas mantienen su descripción y valores.
   if (req.method === "DELETE" && path === "/api/apus") {
     requireRole(user, "ADMINISTRADOR", "ENCARGADO_PRESUPUESTOS");
     const ids = idList((await jsonBody(req)).ids, "APU");
@@ -405,6 +436,7 @@ async function api(req, res, url) {
     return send(res, 200, { eliminados: q.rowCount });
   }
 
+  // Resumen de proyectos con presupuestos, costos, avance e historial de partidas.
   if (req.method === "GET" && path === "/api/projects") {
     requireRole(user, "ADMINISTRADOR", "JEFE_PROYECTO", "GERENCIA", "ENCARGADO_PRESUPUESTOS");
     const q = await pool.query(
@@ -424,6 +456,7 @@ async function api(req, res, url) {
     const projects = q.rows.map((p) => ({ ...p, desviacion: Number(p.real) - Number(p.presupuestado) * Number(p.avance) / 100 }));
     return send(res, 200, { projects });
   }
+  // Crea o reutiliza el cliente por RUT y luego vincula el proyecto a su jefe.
   if (req.method === "POST" && path === "/api/projects") {
     requireRole(user, "ADMINISTRADOR", "JEFE_PROYECTO");
     const b = await jsonBody(req);
@@ -443,6 +476,7 @@ async function api(req, res, url) {
       return send(res, 201, { id: p.rows[0].id_proyecto });
     } catch (e) { await db.query("ROLLBACK"); throw e; } finally { db.release(); }
   }
+  // Archiva proyectos sin borrar presupuestos ni costos históricos.
   if (req.method === "DELETE" && path === "/api/projects") {
     requireRole(user, "ADMINISTRADOR", "JEFE_PROYECTO");
     const ids = idList((await jsonBody(req)).ids, "proyectos");
@@ -454,6 +488,7 @@ async function api(req, res, url) {
     await audit(user.id, "BAJA", "proyecto", null, `${q.rowCount} proyecto(s) archivado(s)`);
     return send(res, 200, { eliminados: q.rowCount });
   }
+  // Solo actualiza el avance físico dentro del rango permitido de 0 a 100 por ciento.
   const progressMatch = path.match(/^\/api\/projects\/(\d+)\/progress$/);
   if (req.method === "PATCH" && progressMatch) {
     requireRole(user, "ADMINISTRADOR", "JEFE_PROYECTO");
@@ -468,6 +503,7 @@ async function api(req, res, url) {
     await audit(user.id, "MODIFICACION", "proyecto", id, `Avance físico actualizado a ${advance}%`);
     return send(res, 200, { ok: true });
   }
+  // Transición de costo comprometido a ejecutado; el estado se valida en backend.
   const costStateMatch = path.match(/^\/api\/projects\/(\d+)\/costs\/(\d+)\/state$/);
   if (req.method === "PATCH" && costStateMatch) {
     requireRole(user, "ADMINISTRADOR", "JEFE_PROYECTO");
@@ -495,6 +531,7 @@ async function api(req, res, url) {
     await audit(user.id, "MODIFICACION", "costo_real", costId, `Costo comprometido marcado como ejecutado (${changed.rows[0].monto})`);
     return send(res, 200, { ok: true, id_costo: costId });
   }
+  // Registra costos con proyecto, usuario y partida; los directos requieren partida.
   const costsMatch = path.match(/^\/api\/projects\/(\d+)\/costs$/);
   if (req.method === "POST" && costsMatch) {
     requireRole(user, "ADMINISTRADOR", "JEFE_PROYECTO");
@@ -521,6 +558,7 @@ async function api(req, res, url) {
     return send(res, 201, { id: q.rows[0].id_costo });
   }
 
+  // Calcula cada partida desde precios vigentes y guarda el presupuesto con sus valores congelados.
   if (req.method === "POST" && path === "/api/budgets") {
     requireRole(user, "ADMINISTRADOR", "ENCARGADO_PRESUPUESTOS");
     const b = await jsonBody(req);
@@ -564,6 +602,7 @@ async function api(req, res, url) {
     } catch (e) { await db.query("ROLLBACK"); throw e; } finally { db.release(); }
   }
 
+  // Lista presupuestos activos con cliente y partidas para la pantalla y sus exportaciones.
   if (req.method === "GET" && path === "/api/budgets") {
     requireRole(user, "ADMINISTRADOR", "ENCARGADO_PRESUPUESTOS", "GERENCIA", "JEFE_PROYECTO");
     const q = await pool.query(
@@ -576,6 +615,7 @@ async function api(req, res, url) {
     );
     return send(res, 200, { budgets: q.rows });
   }
+  // Archiva presupuestos en vez de eliminarlos físicamente.
   if (req.method === "DELETE" && path === "/api/budgets") {
     requireRole(user, "ADMINISTRADOR", "ENCARGADO_PRESUPUESTOS");
     const ids = idList((await jsonBody(req)).ids, "presupuestos");
@@ -585,11 +625,13 @@ async function api(req, res, url) {
     return send(res, 200, { eliminados: q.rowCount });
   }
 
+  // La auditoría solo se expone a administradores y se entrega en orden cronológico inverso.
   if (req.method === "GET" && path === "/api/audit") {
     requireRole(user, "ADMINISTRADOR");
     const q = await pool.query("SELECT a.id_auditoria,a.accion,a.entidad,a.id_entidad,a.detalle,a.fecha,u.nombre,u.email FROM auditoria a JOIN usuario u USING(id_usuario) ORDER BY a.fecha DESC LIMIT 200");
     return send(res, 200, { events: q.rows });
   }
+  // Devuelve datos de gestión sin exponer hashes de contraseña ni cuentas internas.
   if (req.method === "GET" && path === "/api/users") {
     requireRole(user, "ADMINISTRADOR");
     const q = await pool.query(
@@ -597,6 +639,7 @@ async function api(req, res, url) {
     );
     return send(res, 200, { users: q.rows });
   }
+  // Crea cuentas solo para administradores; valida contraseña y persiste su hash bcrypt.
   if (req.method === "POST" && path === "/api/users") {
     requireRole(user, "ADMINISTRADOR");
     const b = await jsonBody(req);
@@ -615,6 +658,7 @@ async function api(req, res, url) {
     await audit(user.id, "ALTA", "usuario", q.rows[0].id_usuario, `Cuenta creada para ${email}`);
     return send(res, 201, { user: q.rows[0] });
   }
+  // Activa o desactiva cuentas sin permitir que el último administrador quede bloqueado.
   const userStatusMatch = path.match(/^\/api\/users\/(\d+)\/active$/);
   if (req.method === "PATCH" && userStatusMatch) {
     requireRole(user, "ADMINISTRADOR");
@@ -643,6 +687,7 @@ async function api(req, res, url) {
     await audit(user.id, "MODIFICACION", "usuario", id, q.rows[0].activo ? "Cuenta activada" : "Cuenta desactivada");
     return send(res, 200, { user: q.rows[0] });
   }
+  // Baja lógica en lote; conserva auditoría y garantiza que quede un administrador activo.
   if (req.method === "DELETE" && path === "/api/users") {
     requireRole(user, "ADMINISTRADOR");
     const ids = idList((await jsonBody(req)).ids, "usuarios");
@@ -669,6 +714,7 @@ async function api(req, res, url) {
 }
 
 const mime = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon" };
+// Resuelve recursos dentro de frontend/dist y bloquea rutas que intenten salir de esa carpeta.
 async function staticFile(req, res, url) {
   let requested;
   try { requested = decodeURIComponent(url.pathname); }
@@ -692,6 +738,7 @@ async function staticFile(req, res, url) {
   }
 }
 
+// Despacha API o frontend y traduce errores internos a mensajes seguros para el cliente.
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
@@ -699,6 +746,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, { error: "Método no permitido." });
     return await staticFile(req, res, url);
   } catch (error) {
+    // Registra errores técnicos en consola, pero envía mensajes genéricos para fallos internos.
     const status = Number(error.status) || (error.code === "23505" ? 409 : error.code === "23503" || error.code === "23514" ? 400 : 500);
     if (status >= 500) console.error("SEFEL request failed:", error.message);
     const safeMessage = error.status ? error.message : error.code === "23505" ? "Ya existe un registro con esos datos." : error.code === "23503" || error.code === "23514" ? "Los datos no cumplen las relaciones o reglas del sistema." : "No se pudo completar la operación. Revisa la conexión y el esquema de PostgreSQL.";
@@ -706,6 +754,7 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+// Cierra servidor y conexiones PostgreSQL de forma ordenada al detener el proceso.
 server.listen(PORT, HOST, () => console.log(`SEFEL web disponible en http://${HOST}:${PORT}`));
 process.on("SIGINT", async () => { server.close(); await pool.end(); process.exit(0); });
 process.on("SIGTERM", async () => { server.close(); await pool.end(); process.exit(0); });

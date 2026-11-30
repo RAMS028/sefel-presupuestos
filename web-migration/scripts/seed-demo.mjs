@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 
+// Carga únicamente el conjunto ficticio de demostración definido en el SQL de seed.
 if (!process.env.DATABASE_URL) throw new Error("Configura DATABASE_URL antes de insertar datos de demostración.");
 const { Pool } = pg;
 const root = fileURLToPath(new URL("..", import.meta.url));

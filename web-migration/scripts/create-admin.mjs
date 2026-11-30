@@ -3,10 +3,12 @@ import { stdin as input, stdout as output } from "node:process";
 import bcrypt from "bcryptjs";
 import pg from "pg";
 
+// Herramienta interactiva para crear la primera cuenta Administrador con una contraseña hasheada.
 if (!process.env.DATABASE_URL) throw new Error("Configura DATABASE_URL antes de crear el administrador.");
 const { Pool } = pg;
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 1 });
 const rl = createInterface({ input, output });
+// Lee la contraseña en modo oculto y restaura la terminal al confirmar o cancelar.
 async function hidden(prompt) {
   if (!input.isTTY) throw new Error("Para ocultar la contraseña, ejecuta esta herramienta desde una terminal interactiva.");
   output.write(prompt);
@@ -27,6 +29,7 @@ async function hidden(prompt) {
   });
 }
 try {
+  // Valida los límites de entrada y nunca imprime la contraseña ni su hash.
   const name = (await rl.question("Nombre del administrador: ")).trim();
   const email = (await rl.question("Correo del administrador: ")).trim().toLowerCase();
   const password = await hidden("Contraseña (mínimo 12 caracteres): ");

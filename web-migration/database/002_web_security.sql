@@ -1,4 +1,5 @@
 -- Roles de aplicación y sesiones web. Ejecutar luego de 001_schema.postgres.sql.
+-- Roles exclusivos de la aplicación web y ajustes compatibles con el esquema existente.
 INSERT INTO rol (id_rol, nombre) VALUES
   (1, 'ENCARGADO_PRESUPUESTOS'),
   (2, 'JEFE_PROYECTO'),
@@ -49,6 +50,7 @@ DROP TRIGGER IF EXISTS trg_web_auditoria_inmutable ON auditoria;
 CREATE TRIGGER trg_web_auditoria_inmutable BEFORE UPDATE OR DELETE ON auditoria
 FOR EACH ROW EXECUTE FUNCTION proteger_auditoria_web();
 
+-- Se persiste solo el hash del token; expiración total y actividad se verifican en cada petición.
 CREATE TABLE IF NOT EXISTS web_sesion (
   id_sesion BIGSERIAL PRIMARY KEY,
   id_usuario INTEGER NOT NULL REFERENCES usuario(id_usuario) ON DELETE CASCADE,
@@ -77,6 +79,7 @@ BEGIN
   END IF;
 END $$;
 
+-- Restricciones idempotentes para validar códigos y precios del catálogo incluso fuera de la UI.
 DO $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='ck_web_recurso_codigo_tipo' AND conrelid='recurso'::regclass) THEN

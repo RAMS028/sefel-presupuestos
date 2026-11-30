@@ -3,6 +3,7 @@
 -- Esquema relacional (PostgreSQL 14 o superior)
 -- =====================================================================
 
+-- Catálogo de roles y cuentas de acceso.
 CREATE TABLE rol (
   id_rol      SMALLINT     PRIMARY KEY,
   nombre      VARCHAR(40)  NOT NULL UNIQUE
@@ -19,6 +20,7 @@ CREATE TABLE usuario (
   activo            BOOLEAN       NOT NULL DEFAULT TRUE
 );
 
+-- Catálogo de recursos con unidad propia, tipo y precio positivo.
 CREATE TABLE recurso (
   id_recurso      SERIAL         PRIMARY KEY,
   codigo          VARCHAR(30)    NOT NULL UNIQUE,
@@ -51,6 +53,7 @@ CREATE TABLE auditoria (
   fecha         TIMESTAMPTZ   NOT NULL DEFAULT now()
 );
 
+-- Una APU agrupa recursos; su detalle conserva cantidad por recurso.
 CREATE TABLE apu (
   id_apu  SERIAL        PRIMARY KEY,
   nombre  VARCHAR(150)  NOT NULL,
@@ -65,6 +68,7 @@ CREATE TABLE apu_detalle (
   UNIQUE (id_apu, id_recurso)
 );
 
+-- Clientes y proyectos vinculan presupuestos al contexto de obra.
 CREATE TABLE cliente (
   id_cliente  SERIAL        PRIMARY KEY,
   nombre      VARCHAR(150)  NOT NULL,
@@ -80,6 +84,7 @@ CREATE TABLE proyecto (
                CHECK (estado IN ('PRESUPUESTO','EN_EJECUCION','CERRADO'))
 );
 
+-- Encabezado del presupuesto y sus partidas calculadas desde APU.
 CREATE TABLE presupuesto (
   id_presupuesto  SERIAL         PRIMARY KEY,
   id_proyecto     INTEGER        NOT NULL REFERENCES proyecto(id_proyecto),
@@ -100,6 +105,7 @@ CREATE TABLE partida (
   costo_presupuestado  NUMERIC(16,2)  NOT NULL CHECK (costo_presupuestado >= 0)
 );
 
+-- Gastos ejecutados o comprometidos, asociados al proyecto y opcionalmente a una partida.
 CREATE TABLE costo_real (
   id_costo     SERIAL         PRIMARY KEY,
   id_proyecto  INTEGER        NOT NULL REFERENCES proyecto(id_proyecto),
