@@ -3,6 +3,15 @@
 -- Esquema relacional (PostgreSQL 14 o superior)
 -- =====================================================================
 
+-- Orden de lectura recomendado para aprender el modelo:
+-- 1. rol y usuario: quién entra al sistema.
+-- 2. recurso e historial_precio: catálogo y evolución de precios.
+-- 3. apu y apu_detalle: una receta de costo formada por recursos.
+-- 4. cliente, proyecto, presupuesto y partida: planificación de la obra.
+-- 5. costo_real y auditoria: ejecución y rastro de acciones.
+-- Las claves foráneas (REFERENCES) mantienen estos vínculos válidos aunque
+-- los datos se creen desde otro programa y no desde la interfaz web.
+
 -- Catálogo de roles y cuentas de acceso.
 CREATE TABLE rol (
   id_rol      SMALLINT     PRIMARY KEY,

@@ -44,6 +44,33 @@ npm run dev
 
 Espera a que la consola muestre una línea como `Local: http://127.0.0.1:5173/`. **Abre en el navegador exactamente el enlace que aparece junto a `Local` en tu consola.** Déjala abierta mientras uses SEFEL. Para detener el servidor, vuelve a esa consola y presiona `Ctrl+C`.
 
+## Cómo leer el código
+
+Sigue una sola acción de principio a fin. Por ejemplo, para entender cómo se guarda un recurso:
+
+1. Busca `function Resources` en `frontend/src/main.jsx`. Ahí están el formulario, el botón y la acción de guardar.
+2. Sigue la llamada a `request`. Esta función envía los datos al servidor.
+3. Busca la ruta `/api/resources` en `server.mjs`. Ahí se revisan permisos y campos antes de guardar.
+4. Busca las tablas `recurso` e `historial_precio` en `database/001_schema.postgres.sql`.
+5. Vuelve a `main.jsx` y mira cómo se actualiza la lista o se muestra un error.
+
+El recorrido general siempre se parece a esto:
+
+```text
+Pantalla -> solicitud al servidor -> revisión -> PostgreSQL -> respuesta -> pantalla actualizada
+```
+
+Orden sugerido para aprender las áreas: `Resources` (recursos), `Apus`, `Projects` y `Budgets`. En cada área sigue el componente en `main.jsx`, la ruta correspondiente en `server.mjs` y las tablas relacionadas en `database`.
+
+La exportación XLSX está en `frontend/src/xlsx.js`, separada de las pantallas. La parte que arma el ZIP y calcula CRC32 solo construye el archivo Excel; no forma parte del cálculo de presupuestos ni de la base de datos.
+
+Resumen de responsabilidades:
+
+- `frontend/src/main.jsx`: pantallas y acciones del usuario.
+- `frontend/src/xlsx.js`: creación técnica de archivos Excel.
+- `server.mjs`: permisos, validación y operaciones de la API.
+- `database/*.sql`: estructura y reglas de PostgreSQL.
+
 ## Opcional: datos de ejemplo
 
 Para cargar recursos y proyectos ficticios:

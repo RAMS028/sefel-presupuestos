@@ -36,6 +36,19 @@ const permissions = {
   SISTEMA: [],
 };
 
+/*
+ * Mapa de rutas de api():
+ * - /auth: inicio, sesión actual y cierre.
+ * - /resources: catálogo, códigos, precios e historial.
+ * - /apus: análisis y sus componentes.
+ * - /projects: obras, avance y costos reales.
+ * - /budgets: cálculo, consulta y archivo de presupuestos.
+ * - /audit y /users: trazabilidad y administración de cuentas.
+ * Para entender una ruta, sigue este orden: método y URL -> permiso ->
+ * validación -> consulta SQL -> respuesta HTTP. Las pantallas que la llaman
+ * están en frontend/src/main.jsx.
+ */
+
 // Respuesta JSON uniforme con encabezados de seguridad y estado HTTP explícito.
 function send(res, status, data, headers = {}) {
   const body = JSON.stringify(data);
@@ -187,6 +200,7 @@ async function currentUser(req) {
   const token = cookie(req, "sefel_session");
   if (!token) return null;
   const tokenHash = sha256(token);
+  // El navegador conserva el token en cookie; la base guarda y busca solo su hash.
   const found = await pool.query(
     `SELECT s.id_sesion, u.id_usuario, u.nombre, u.email, r.nombre AS rol
      FROM web_sesion s JOIN usuario u USING (id_usuario) JOIN rol r USING (id_rol)
@@ -210,6 +224,7 @@ async function api(req, res, url) {
   const path = url.pathname;
   // Las escrituras exigen origen conocido y JSON para reducir CSRF y entradas ambiguas.
   if (["POST", "PUT", "PATCH", "DELETE"].includes(req.method)) {
+    // Esta comprobación común ocurre antes de cualquier escritura en la base.
     const origin = req.headers.origin;
     let originValue = "";
     try { originValue = origin ? new URL(origin).origin : ""; } catch {}
@@ -589,7 +604,9 @@ async function api(req, res, url) {
         const quantity = numericField(line.cantidad, "Cantidad", { min: 0.0001, max: 9999999999.9999, scale: 4, allowZero: false });
         const calc = await db.query("SELECT COALESCE(SUM(d.cantidad*r.precio_vigente),0) AS unit_cost,a.nombre,a.unidad FROM apu a JOIN apu_detalle d USING(id_apu) JOIN recurso r USING(id_recurso) WHERE a.id_apu=$1 AND a.activo GROUP BY a.id_apu", [apuId]);
         if (!calc.rowCount) throw Object.assign(new Error("La APU elegida no tiene recursos válidos."), { status: 400 });
+        // Agrega la utilidad al costo directo unitario calculado desde la APU.
         const unitCost = Number(calc.rows[0].unit_cost) * (1 + margin / 100);
+        // Multiplica por la cantidad pedida y suma la partida al total del presupuesto.
         const lineTotal = unitCost * quantity;
         total += lineTotal;
         if (!Number.isFinite(total) || total > 99999999999999) throw Object.assign(new Error("El total supera el rango permitido."), { status: 400 });

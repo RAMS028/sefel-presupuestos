@@ -2,6 +2,18 @@
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles.css";
+import { exportApuXlsx, exportBudgetXlsx, resourceTypeLabel, resourceTypeOrder } from "./xlsx.js";
+
+/*
+ * Mapa de lectura:
+ * 1. Menú y formatos compartidos.
+ * 2. Documentos imprimibles y helpers de pantalla (el XLSX está en xlsx.js).
+ * 3. request(), que conecta la interfaz con server.mjs.
+ * 4. App/Login, que controlan sesión y navegación.
+ * 5. Componentes comunes y pantallas por área.
+ * Cada pantalla carga sus datos, responde a acciones y muestra la respuesta
+ * del servidor; las reglas definitivas viven en server.mjs y PostgreSQL.
+ */
 
 // Rutas visibles del menú; App las filtra según los permisos que devuelve el servidor.
 const nav = [
@@ -17,75 +29,13 @@ const roleTitle = {
 const clp = (v) => new Intl.NumberFormat("es-CL", { style: "currency", currency: "CLP", maximumFractionDigits: 0 }).format(Number(v || 0));
 const signedClp = (v) => `${Number(v) > 0 ? "+" : Number(v) < 0 ? "−" : ""}${clp(Math.abs(Number(v || 0)))}`;
 const today = () => new Date().toISOString().slice(0, 10);
-// Tabla y funciones CRC32 utilizadas para empaquetar los libros XLSX sin una dependencia adicional.
-const crcTable = Uint32Array.from({ length: 256 }, (_, value) => { let crc = value; for (let bit = 0; bit < 8; bit += 1) crc = crc & 1 ? 0xedb88320 ^ (crc >>> 1) : crc >>> 1; return crc >>> 0; });
-function crc32(bytes) { let crc = 0xffffffff; for (const byte of bytes) crc = crcTable[(crc ^ byte) & 0xff] ^ (crc >>> 8); return (crc ^ 0xffffffff) >>> 0; }
-// Construye un archivo ZIP sin compresión; XLSX es un contenedor ZIP con varios XML.
-function zipStore(files) {
-  const encoder = new TextEncoder(); const localParts = []; const centralParts = []; let offset = 0;
-  const u16 = (view, index, value) => view.setUint16(index, value, true);
-  const u32 = (view, index, value) => view.setUint32(index, value >>> 0, true);
-  for (const file of files) {
-    const name = encoder.encode(file.name); const data = encoder.encode(file.content); const checksum = crc32(data);
-    const local = new Uint8Array(30 + name.length + data.length); const lv = new DataView(local.buffer);
-    u32(lv, 0, 0x04034b50); u16(lv, 4, 20); u16(lv, 6, 0x0800); u16(lv, 8, 0); u16(lv, 10, 0); u16(lv, 12, 0x0021);
-    u32(lv, 14, checksum); u32(lv, 18, data.length); u32(lv, 22, data.length); u16(lv, 26, name.length); u16(lv, 28, 0);
-    local.set(name, 30); local.set(data, 30 + name.length); localParts.push(local);
-    const central = new Uint8Array(46 + name.length); const cv = new DataView(central.buffer);
-    u32(cv, 0, 0x02014b50); u16(cv, 4, 20); u16(cv, 6, 20); u16(cv, 8, 0x0800); u16(cv, 10, 0); u16(cv, 12, 0); u16(cv, 14, 0x0021);
-    u32(cv, 16, checksum); u32(cv, 20, data.length); u32(cv, 24, data.length); u16(cv, 28, name.length); u16(cv, 30, 0); u16(cv, 32, 0); u16(cv, 34, 0); u16(cv, 36, 0); u32(cv, 38, 0); u32(cv, 42, offset);
-    central.set(name, 46); centralParts.push(central); offset += local.length;
-  }
-  const centralSize = centralParts.reduce((sum, part) => sum + part.length, 0); const end = new Uint8Array(22); const ev = new DataView(end.buffer);
-  u32(ev, 0, 0x06054b50); u16(ev, 4, 0); u16(ev, 6, 0); u16(ev, 8, files.length); u16(ev, 10, files.length); u32(ev, 12, centralSize); u32(ev, 16, offset); u16(ev, 20, 0);
-  return new Blob([...localParts, ...centralParts, end], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
-}
-// Convierte una matriz de datos a una hoja XLSX y escapa XML antes de escribir celdas.
-function exportGridXlsx(rows, sheetName, filename) {
-  const escapeXml = (value) => String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&apos;");
-  const columnName = (number) => { let name = ""; for (let n = number; n > 0; n = Math.floor((n - 1) / 26)) name = String.fromCharCode(65 + ((n - 1) % 26)) + name; return name; };
-  const sheetRows = rows.map((row, rowIndex) => `<row r="${rowIndex + 1}">${row.map((value, columnIndex) => { const ref = `${columnName(columnIndex + 1)}${rowIndex + 1}`; return typeof value === "number" && Number.isFinite(value) ? `<c r="${ref}"><v>${value}</v></c>` : `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${escapeXml(value)}</t></is></c>`; }).join("")}</row>`).join("");
-  const xmlFiles = [
-    { name: "[Content_Types].xml", content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>` },
-    { name: "_rels/.rels", content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>` },
-    { name: "xl/workbook.xml", content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="${escapeXml(sheetName.slice(0, 31))}" sheetId="1" r:id="rId1"/></sheets></workbook>` },
-    { name: "xl/_rels/workbook.xml.rels", content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>` },
-    { name: "xl/worksheets/sheet1.xml", content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${sheetRows}</sheetData></worksheet>` },
-  ];
-  const url = URL.createObjectURL(zipStore(xmlFiles)); const link = document.createElement("a"); link.href = url; link.download = filename; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-// Exporta el presupuesto y sus partidas como una hoja Excel que abre Excel o LibreOffice.
-function exportBudgetXlsx(budget) {
-  const rows = [["Presupuesto SEFEL"], ["Número", budget.id_presupuesto], ["Proyecto", budget.proyecto], ["Fecha", budget.fecha], ["Utilidad (%)", Number(budget.utilidad_pct)], [], ["Partida", "Unidad", "Cantidad", "Costo unitario", "Costo total"], ...budget.partidas.map((item) => [item.descripcion, item.unidad, Number(item.cantidad), Number(item.costo_unitario_neto), Number(item.costo_presupuestado)]), ["Total", "", "", "", Number(budget.total)]];
-  exportGridXlsx(rows, "Presupuesto", `SEFEL-presupuesto-${budget.id_presupuesto}.xlsx`);
-}
-// Mantiene el orden y los nombres de las familias de recursos usados en fichas APU.
-const resourceTypeOrder = ["MATERIAL", "MANO_OBRA", "EQUIPO", "HERRAMIENTA"];
-const resourceTypeLabels = { MATERIAL: "Materiales", MANO_OBRA: "Mano de obra", EQUIPO: "Máquinas y equipos", HERRAMIENTA: "Herramientas" };
-const resourceTypeLabel = (type) => resourceTypeLabels[type] || "Otros recursos";
-// Prepara filas agrupadas por tipo y calcula subtotales desde cantidad por precio vigente.
-function apuRows(apu) {
-  const rows = [["ANÁLISIS DE PRECIOS UNITARIOS"], ["Partida", apu.nombre], [], ["Tipo de recurso", "Código", "Descripción", "Unidad", "Cantidad", "Precio unitario", "Subtotal"]];
-  for (const type of resourceTypeOrder) {
-    const items = apu.items.filter((item) => item.tipo === type);
-    if (!items.length) continue;
-    rows.push([resourceTypeLabel(type)]);
-    for (const item of items) rows.push(["", item.codigo, item.descripcion, item.unidad, Number(item.cantidad), Number(item.precio), Number(item.cantidad) * Number(item.precio)]);
-    rows.push(["", "", "Subtotal", "", "", "", items.reduce((sum, item) => sum + Number(item.cantidad) * Number(item.precio), 0)]);
-  }
-  rows.push([], ["COSTO DIRECTO UNITARIO", "", "", "", "", "", Number(apu.costo_unitario)]);
-  return rows;
-}
-// Descarga una ficha Excel del análisis APU con subtotales por familia de recursos.
-function exportApuXlsx(apu) {
-  exportGridXlsx(apuRows(apu), "Análisis APU", `SEFEL-APU-${apu.id_apu}.xlsx`);
-}
 // Evita que nombres de proyecto, partidas o recursos se interpreten como HTML en documentos impresos.
 function htmlEscape(value) {
   return String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;");
 }
 // Abre una vista imprimible; el navegador permite guardar ese documento como PDF.
 function printDocument(title, body) {
+  // El PDF se obtiene con la opción Imprimir del navegador; no se crea en el servidor.
   const popup = window.open("", "_blank", "width=1000,height=800");
   if (!popup) { window.alert("Permite las ventanas emergentes para generar el documento PDF."); return; }
   popup.document.open();
@@ -129,13 +79,16 @@ function formatRutInput(value) {
 
 // Centraliza JSON, cookies de sesión y errores HTTP para todas las pantallas.
 async function request(path, options = {}) {
+  // Las pantallas usan rutas cortas, como /resources; aquí se agrega el prefijo /api.
   const response = await fetch(`/api${path}`, {
     credentials: "same-origin",
     ...options,
     headers: { ...(options.body ? { "Content-Type": "application/json" } : {}), ...options.headers },
     body: options.body ? JSON.stringify(options.body) : undefined,
   });
+  // 204 no trae contenido; las demás respuestas normalmente contienen JSON.
   const data = response.status === 204 ? {} : await response.json().catch(() => ({}));
+  // Convertir errores HTTP en Error deja que las pantallas usen el mismo aviso.
   if (!response.ok) throw new Error(data.error || "No se pudo completar la operación.");
   return data;
 }
@@ -148,7 +101,9 @@ function App() {
   const [notice, setNotice] = useState(null);
   const [busy, setBusy] = useState(false);
 
+  // Al iniciar, pregunta al servidor si el navegador todavía tiene una sesión válida.
   useEffect(() => { request("/auth/me").then((d) => setUser(d.user)).catch(() => {}).finally(() => setChecking(false)); }, []);
+  // Los avisos se limpian solos; los errores permanecen visibles por más tiempo.
   useEffect(() => { if (notice) { const t = setTimeout(() => setNotice(null), notice.kind === "error" ? 12000 : 6000); return () => clearTimeout(t); } }, [notice]);
   const allowed = (key) => user?.permissions?.includes(key);
   const visibleNav = nav.filter(([key]) => allowed(key));
@@ -248,6 +203,7 @@ function Resources({ notify }) {
   const [codeLoading, setCodeLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [history, setHistory] = useState(null);
+  // La lista se vuelve a pedir al servidor después de cada cambio para mostrar lo persistido.
   const load = () => request("/resources").then((d) => setResources(d.resources)).catch((e) => notify({ kind: "error", text: e.message }));
   useEffect(() => { load(); }, []);
   useEffect(() => {
@@ -319,6 +275,7 @@ function Apus({ notify }) {
   const [editingId, setEditingId] = useState(null);
   const [viewing, setViewing] = useState(null);
   const [saving, setSaving] = useState(false);
+  // La pantalla necesita tanto las APU actuales como el catálogo para crear/editar componentes.
   const load = () => Promise.all([request("/apus"), request("/resources")]).then(([a, r]) => { setApus(a.apus); setResources(r.resources); }).catch((e) => notify({ kind: "error", text: e.message }));
   useEffect(() => { load(); }, []);
   function resetForm() { setForm({ nombre: "", selected: {} }); setEditingId(null); }
@@ -406,7 +363,9 @@ function Projects({ user, notify }) {
   async function addCost(e) { e.preventDefault(); if (cost.categoria === "DIRECTO" && !cost.id_partida) { notify({ kind: "error", text: "Selecciona una partida para el costo directo." }); return; } try { await request(`/projects/${selected.id_proyecto}/costs`, { method: "POST", body: { ...cost, id_partida: cost.id_partida || null, monto: Number(cost.monto) } }); setCost({ ...cost, monto: "", descripcion: "" }); notify({ kind: "success", text: "Costo registrado." }); await load(); } catch (err) { notify({ kind: "error", text: err.message }); } }
   async function markCostExecuted(item) { if (!window.confirm(`¿Marcar como ejecutado el costo de ${clp(item.monto)}?`)) return; try { await request(`/projects/${selected.id_proyecto}/costs/${item.id_costo}/state`, { method: "PATCH", body: { estado: "EJECUTADO" } }); notify({ kind: "success", text: "Costo actualizado a ejecutado." }); await load(); } catch (err) { notify({ kind: "error", text: err.message }); } }
   const allSelected = projects.length > 0 && projects.every((p) => selectedIds.includes(p.id_proyecto));
+  // Solo los costos ejecutados cuentan como gasto real; los comprometidos siguen pendientes.
   const totalCost = selected?.costos?.filter((c) => c.estado === "EJECUTADO").reduce((s, c) => s + Number(c.monto), 0) || 0;
+  // Referencia de gasto esperado según el porcentaje de avance físico del proyecto.
   const expectedSpend = Number(selected?.presupuestado || 0) * Number(selected?.avance || 0) / 100;
   return <><PageHeading eyebrow="SEGUIMIENTO DE OBRA" title="Costos de proyecto" description="Asocia clientes, presupuestos y costos reales a cada proyecto." />
     {canCreate && <Panel title="Registrar proyecto"><form className="form-grid four-fields" onSubmit={addProject}><label>Nombre del proyecto<input maxLength="150" value={form.nombre} onChange={(e) => setForm({ ...form, nombre: e.target.value })} required /></label><label>Cliente<input maxLength="150" value={form.cliente} onChange={(e) => setForm({ ...form, cliente: e.target.value })} required /></label><label>RUT chileno<input maxLength="12" placeholder="12.345.678-5" value={form.rut} onChange={(e) => setForm({ ...form, rut: formatRutInput(e.target.value) })} required /></label><label>Ubicación<input maxLength="150" value={form.ubicacion} onChange={(e) => setForm({ ...form, ubicacion: e.target.value })} /></label><label>Avance físico (%)<input type="number" min="0" max="100" step="0.01" value={form.avance} onChange={(e) => setForm({ ...form, avance: e.target.value })} /></label><Button type="submit">Crear proyecto</Button></form><small className="field-hint">Se valida el formato y el dígito verificador del RUT.</small></Panel>}
@@ -433,6 +392,7 @@ function Projects({ user, notify }) {
 // Crea presupuestos a partir de APU y ofrece exportación CSV, XLSX y documento imprimible.
 function Budgets({ notify }) {
   const [projects, setProjects] = useState([]); const [apus, setApus] = useState([]); const [budgets, setBudgets] = useState([]); const [selectedIds, setSelectedIds] = useState([]); const [projectId, setProjectId] = useState(""); const [margin, setMargin] = useState("20"); const [lines, setLines] = useState([{ id_apu: "", cantidad: "1" }]);
+  // Para crear un presupuesto se requieren proyectos y APU; también cargamos la lista actual.
   const load = () => Promise.all([request("/projects"), request("/apus"), request("/budgets")]).then(([p, a, b]) => { setProjects(p.projects); setApus(a.apus); setBudgets(b.budgets); }).catch((e) => notify({ kind: "error", text: e.message }));
   useEffect(() => { load(); }, []);
   async function create(e) { e.preventDefault(); if (!projectId || lines.some((l) => !l.id_apu || Number(l.cantidad) <= 0)) { notify({ kind: "error", text: "Selecciona proyecto, APU y cantidades válidas." }); return; } try { const result = await request("/budgets", { method: "POST", body: { id_proyecto: Number(projectId), utilidad_pct: Number(margin), partidas: lines.map((l) => ({ id_apu: Number(l.id_apu), cantidad: Number(l.cantidad) })) } }); notify({ kind: "success", text: `Presupuesto guardado por ${clp(result.total)}.` }); setLines([{ id_apu: "", cantidad: "1" }]); await load(); } catch (err) { notify({ kind: "error", text: err.message }); } }
@@ -441,6 +401,8 @@ function Budgets({ notify }) {
     try { await request("/budgets", { method: "DELETE", body: { ids } }); setSelectedIds((old) => old.filter((id) => !ids.includes(id))); notify({ kind: "success", text: `Se eliminaron ${ids.length} presupuesto(s) de la lista activa.` }); await load(); }
     catch (e) { notify({ kind: "error", text: e.message }); }
   }
+  // El apóstrofo previo evita que una celda de texto que empieza con =, +, - o @
+  // sea interpretada como una fórmula al abrir el CSV en una hoja de cálculo.
   function exportCsv(b) { const esc = (v) => { let value = String(v ?? ""); if (typeof v === "string" && /^[\u0000-\u0020]*[=+\-@]/.test(value)) value = `'${value}`; return `"${value.replaceAll('"', '""')}"`; }; const rows = [["Presupuesto", b.id_presupuesto], ["Proyecto", b.proyecto], ["Fecha", b.fecha], ["Utilidad (%)", b.utilidad_pct], [], ["Partida", "Unidad", "Cantidad", "Costo unitario", "Costo total"], ...b.partidas.map((p) => [p.descripcion, p.unidad, p.cantidad, p.costo_unitario_neto, p.costo_presupuestado]), ["Total", "", "", "", b.total]]; const csv = "\ufeff" + rows.map((r) => r.map(esc).join(";")).join("\r\n"); const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" })); const a = document.createElement("a"); a.href = url; a.download = `SEFEL-presupuesto-${b.id_presupuesto}.csv`; a.click(); URL.revokeObjectURL(url); }
   const allSelected = budgets.length > 0 && budgets.every((b) => selectedIds.includes(b.id_presupuesto));
   return <><PageHeading eyebrow="PLANIFICACIÓN" title="Presupuestos" description="Genera presupuestos asociados a proyectos y calcula sus partidas desde las APU." />
