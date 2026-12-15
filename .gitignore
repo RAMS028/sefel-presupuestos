@@ -1,13 +1,4 @@
-node_modules/
 .env
-*.db
-*.sqlite
-__pycache__/
+node_modules/
+frontend/dist/
 *.log
-dist/
-build/
-.vscode/
-.idea/
-.DS_Store
-tmp_excel/
-desktop/sefel/database/backups/

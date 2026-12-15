@@ -1,58 +1,71 @@
-# SEFEL Desktop
+# SEFEL Web
 
-SEFEL es una aplicación de escritorio para administrar recursos, precios, APU y presupuestos.
+SEFEL Web permite administrar recursos y precios, APU, presupuestos, proyectos, costos y usuarios desde un navegador. Usa PostgreSQL para guardar la información.
 
-## Stack y alcance
+## Antes de empezar
 
-- Aplicación principal: C++17 y Qt 6 Widgets/Qt SQL.
-- Base de datos: PostgreSQL.
-- MVP ejecutable: login con roles, catálogo y búsqueda de recursos (HU-01/02), precios e historial (HU-03/04), APU y presupuestos (HU-05/06).
-- `docs/prototipo_sefel.html` contiene el prototipo navegable de HU-07 a HU-10; esas historias no tienen persistencia en el MVP.
-- El scraper, auditoría de cambios y actualización automática de precios están recortados del MVP.
+Instala:
 
-El registro de avance y sus pendientes está en [docs/estado_fases.md](docs/estado_fases.md). Casos de validación manual: [desktop/sefel/docs/pruebas_funcionales_mvp.md](desktop/sefel/docs/pruebas_funcionales_mvp.md).
+- Node.js 20.19 o posterior. Esto también instala `npm`.
+- PostgreSQL 14 o posterior.
 
-## Roles del MVP
+## Primera instalación
 
-- **Encargado de Presupuestos:** registra y retira recursos, modifica precios y consulta historial; crea APU y presupuestos.
-- **Jefe de Proyecto y Gerencia General:** consultan recursos. No acceden a precios/historial ni a edición de APU/presupuestos en este recorte.
+1. Abre esta carpeta en PowerShell.
+2. Copia `.env.example` y llama a la copia `.env`.
+3. Abre `.env` y reemplaza `DATABASE_URL` con los datos de tu PostgreSQL. No compartas ese archivo: contiene la contraseña de la base.
+4. Instala los paquetes:
 
-La matriz propuesta para HU-07 a HU-10 incluye permisos por proyecto y un rol Administrador que todavía no existen en el MVP. No se deben confundir con los permisos del ejecutable.
+   ```powershell
+   npm install
+   ```
 
-## Ejecutar el paquete de Windows
+5. Prepara las tablas y columnas web:
 
-Descarga el ZIP desde [Releases de GitHub](https://github.com/RAMS028/sefel-presupuestos/releases), extrae todos los archivos y sigue `LEEME-PRIMERO.txt`. Mantén juntos el ejecutable, las DLL y las carpetas de plugins. PostgreSQL debe estar instalado y la base preparada antes de iniciar la app.
+   ```powershell
+   npm run db:setup
+   ```
 
-`desktop/sefel/configbd.txt` define `host`, `port`, `database` y `user`; la contraseña se solicita al iniciar y no se guarda en ese archivo.
+6. Crea el primer administrador:
 
-## Crear la base
+   ```powershell
+   npm run admin:create
+   ```
 
-En pgAdmin crea la base configurada (por defecto `sefel`) y ejecuta, en ese orden:
+   La consola te pedirá nombre, correo y contraseña. Usa una contraseña de al menos 12 caracteres.
 
-1. `desktop/sefel/database/schema.sql`
-2. `desktop/sefel/database/seed.sql` para datos y cuentas de demostración.
+## Abrir SEFEL
 
-La contraseña de PostgreSQL se usa para conectar a la base. Después, el login de demostración usa `Demo123!` para:
-
-- `presupuestos@sefel.local`
-- `jefe@sefel.local`
-- `gerencia@sefel.local`
-
-## Compilar desde el código
-
-Requisitos: CMake 3.21+, Qt 6 con Widgets y Sql, compilador C++17 y PostgreSQL. Desde `desktop/sefel`:
+Inicia la aplicación:
 
 ```powershell
-cmake -S . -B build -DCMAKE_PREFIX_PATH="C:/Qt/6.12.0/mingw_64"
-cmake --build build
+npm run dev
 ```
 
-Para ejecutar en Windows sin instalar Qt, despliega las DLL con `windeployqt` y conserva el plugin `sqldrivers/qsqlpsql.dll` junto con las dependencias de `libpq`.
+Espera a que la consola muestre una línea como `Local: http://127.0.0.1:5173/`. **Abre en el navegador exactamente el enlace que aparece junto a `Local` en tu consola.** Déjala abierta mientras uses SEFEL. Para detener el servidor, vuelve a esa consola y presiona `Ctrl+C`.
 
-## Respaldo PostgreSQL
+## Opcional: datos de ejemplo
 
-El script `desktop/sefel/database/backup_postgres.ps1` usa `pg_dump` en formato custom, lee los datos no secretos de `configbd.txt` y solicita la contraseña sin guardarla. Crea el respaldo en `database/backups/`, ignorado por Git.
+Para cargar recursos y proyectos ficticios:
 
-## Estado de fases
+```powershell
+npm run seed:demo
+```
 
-La tabla H1–H9 distingue funcionalidades disponibles de pruebas, aprobaciones y evidencia que aún dependen del equipo. No se marcan como aprobadas pruebas que no se hayan ejecutado y documentado.
+No uses esos datos como precios reales.
+
+## Si aparece un error de base de datos
+
+- Comprueba que PostgreSQL esté iniciado y que `DATABASE_URL` tenga el usuario, contraseña, puerto y nombre de base correctos.
+- Si el error menciona una columna que no existe, detén la aplicación con `Ctrl+C` y ejecuta de nuevo `npm run db:setup`. Debe conectarse a la misma base que indica `DATABASE_URL`.
+- Si no tienes permiso para modificar tablas, ejecuta `npm run db:setup` con la cuenta dueña del esquema o pide al administrador de la base que lo haga.
+
+## Datos y permisos
+
+Los usuarios tienen permisos según su rol. El administrador puede crear cuentas. Al eliminar un usuario, se desactiva su acceso y se conserva su historial de auditoría. Al eliminar un presupuesto, deja de aparecer en la lista, pero sus partidas y costos vinculados se conservan. Los presupuestos se pueden exportar a Excel (`.xlsx`) o CSV.
+
+En el detalle de cada proyecto puedes desplegar el costo para ver su tipo, categoría, partida, responsable, fecha, monto y estado. Los costos comprometidos se pueden marcar como ejecutados; ese cambio queda registrado en auditoría.
+
+Los recursos, APU y proyectos también se archivan en vez de borrarse físicamente. Así se mantienen las referencias que usan los presupuestos y costos anteriores. Los precios deben ser mayores que cero. Las unidades incluyen sugerencias y aceptan valores personalizados.
+
+La aplicación guarda las contraseñas de usuario con hash y limita los intentos de inicio de sesión. Para usarla desde otros equipos o publicarla en Internet, configura un servidor seguro con HTTPS; no expongas PostgreSQL directamente a Internet.
