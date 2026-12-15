@@ -97,7 +97,7 @@ function zipStore(files) {
   });
 }
 
-function exportGridXlsx(rows, sheetName, filename) {
+function exportGridXlsx(rows, sheetName, filename, layout = {}) {
   const escapeXml = (value) =>
     String(value ?? "")
       .replaceAll("&", "&amp;")
@@ -112,24 +112,31 @@ function exportGridXlsx(rows, sheetName, filename) {
     }
     return name;
   };
+  const styleIds = { title: 1, metaLabel: 2, metaValue: 3, header: 4, section: 5, item: 6, subtotal: 7, total: 8, numeric: 9, quantity: 10, percent: 11 };
   const sheetRows = rows
-    .map(
-      (row, rowIndex) =>
-        `<row r="${rowIndex + 1}">${row
+    .map((row, rowIndex) => {
+      const values = Array.isArray(row) ? row : row.values;
+      const rowStyle = Array.isArray(row) ? "" : row.style || "";
+      return `<row r="${rowIndex + 1}"${row.height ? ` ht="${row.height}" customHeight="1"` : ""}>${values
           .map((value, columnIndex) => {
             const reference = `${columnName(columnIndex + 1)}${rowIndex + 1}`;
+            const explicitStyle = Array.isArray(row) ? undefined : row.cellStyles?.[columnIndex];
+            const style = explicitStyle || rowStyle;
+            const styleAttr = styleIds[style] ? ` s="${styleIds[style]}"` : "";
             return typeof value === "number" && Number.isFinite(value)
-              ? `<c r="${reference}"><v>${value}</v></c>`
-              : `<c r="${reference}" t="inlineStr"><is><t xml:space="preserve">${escapeXml(value)}</t></is></c>`;
+              ? `<c r="${reference}"${styleAttr}><v>${value}</v></c>`
+              : `<c r="${reference}"${styleAttr} t="inlineStr"><is><t xml:space="preserve">${escapeXml(value)}</t></is></c>`;
           })
-          .join("")}</row>`,
-    )
+          .join("")}</row>`;
+    })
     .join("");
+  const merges = (layout.merges || []).length ? `<mergeCells count="${layout.merges.length}">${layout.merges.map((ref) => `<mergeCell ref="${ref}"/>`).join("")}</mergeCells>` : "";
+  const cols = layout.widths ? `<cols>${layout.widths.map((width, i) => `<col min="${i + 1}" max="${i + 1}" width="${width}" customWidth="1"/>`).join("")}</cols>` : "";
 
   const xmlFiles = [
     {
       name: "[Content_Types].xml",
-      content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>`,
+      content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`,
     },
     {
       name: "_rels/.rels",
@@ -141,11 +148,15 @@ function exportGridXlsx(rows, sheetName, filename) {
     },
     {
       name: "xl/_rels/workbook.xml.rels",
-      content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`,
+      content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`,
+    },
+    {
+      name: "xl/styles.xml",
+      content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="3"><numFmt numFmtId="164" formatCode="&quot;$&quot; #,##0;[Red]-&quot;$&quot; #,##0"/><numFmt numFmtId="165" formatCode="#,##0.####"/><numFmt numFmtId="166" formatCode="0.00%"/></numFmts><fonts count="4"><font><sz val="10"/><name val="Aptos"/><color rgb="FF263238"/></font><font><b/><sz val="18"/><name val="Aptos Display"/><color rgb="FF9E2027"/></font><font><b/><sz val="10"/><name val="Aptos"/><color rgb="FF68747A"/></font><font><b/><sz val="10"/><name val="Aptos"/><color rgb="FFFFFFFF"/></font></fonts><fills count="5"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF8F3F2"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFE9ECEF"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FF9E2027"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="3"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color rgb="FFE0E4E7"/></left><right style="thin"><color rgb="FFE0E4E7"/></right><top style="thin"><color rgb="FFE0E4E7"/></top><bottom style="thin"><color rgb="FFE0E4E7"/></bottom><diagonal/></border><border><left/><right/><top style="medium"><color rgb="FF9E2027"/></top><bottom style="thin"><color rgb="FFCBD1D5"/></bottom><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="12"><xf numFmtId="0" fontId="0" fillId="0" borderId="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="1" fillId="0" borderId="0" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="0" borderId="0" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="0" fillId="2" borderId="0" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="3" fillId="4" borderId="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="2" fillId="3" borderId="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf><xf numFmtId="164" fontId="2" fillId="3" borderId="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf><xf numFmtId="164" fontId="3" fillId="4" borderId="2" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf><xf numFmtId="164" fontId="0" fillId="0" borderId="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf><xf numFmtId="165" fontId="0" fillId="0" borderId="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf><xf numFmtId="166" fontId="0" fillId="0" borderId="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf></cellXfs></styleSheet>`,
     },
     {
       name: "xl/worksheets/sheet1.xml",
-      content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${sheetRows}</sheetData></worksheet>`,
+      content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="${layout.freezeRows || 0}" topLeftCell="A${(layout.freezeRows || 0) + 1}" activePane="bottomLeft" state="${layout.freezeRows ? "frozen" : ""}"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="20"/>${cols}<sheetData>${sheetRows}</sheetData>${merges}<printOptions horizontalCentered="1"/><pageMargins left="0.3" right="0.3" top="0.5" bottom="0.5" header="0.2" footer="0.2"/><pageSetup orientation="landscape" fitToWidth="1" fitToHeight="0"/><headerFooter><oddFooter>&amp;LSEFEL&amp;C&amp;P / &amp;N&amp;RConfidencial</oddFooter></headerFooter></worksheet>`,
     },
   ];
 
@@ -159,23 +170,19 @@ function exportGridXlsx(rows, sheetName, filename) {
 
 export function exportBudgetXlsx(budget) {
   const rows = [
-    ["Presupuesto SEFEL"],
-    ["Número", budget.id_presupuesto],
-    ["Proyecto", budget.proyecto],
-    ["Fecha", budget.fecha],
-    ["Utilidad (%)", Number(budget.utilidad_pct)],
+    { values: ["SEFEL LTDA. - PRESUPUESTO"], style: "title", height: 32 },
+    { values: ["N.º presupuesto", budget.id_presupuesto], cellStyles: ["metaLabel", "metaValue"] },
+    { values: ["Proyecto", budget.proyecto], cellStyles: ["metaLabel", "metaValue"] },
+    { values: ["Fecha", budget.fecha], cellStyles: ["metaLabel", "metaValue"] },
+    { values: ["Utilidad (%)", Number(budget.utilidad_pct) / 100], cellStyles: ["metaLabel", "percent"] },
     [],
-    ["Partida", "Unidad", "Cantidad", "Costo unitario", "Costo total"],
-    ...budget.partidas.map((item) => [
-      item.descripcion,
-      item.unidad,
-      Number(item.cantidad),
-      Number(item.costo_unitario_neto),
-      Number(item.costo_presupuestado),
-    ]),
-    ["Total", "", "", "", Number(budget.total)],
+    { values: ["Partida", "Unidad", "Cantidad", "Costo unitario", "Costo total"], style: "header", height: 28 },
+    ...budget.partidas.map((item) => ({ values: [
+      item.descripcion, item.unidad, Number(item.cantidad), Number(item.costo_unitario_neto), Number(item.costo_presupuestado),
+    ], cellStyles: ["item", "item", "quantity", "numeric", "numeric"] })),
+    { values: ["TOTAL PRESUPUESTO", "", "", "", Number(budget.total)], cellStyles: ["total", "total", "total", "total", "total"] },
   ];
-  exportGridXlsx(rows, "Presupuesto", `SEFEL-presupuesto-${budget.id_presupuesto}.xlsx`);
+  exportGridXlsx(rows, "Presupuesto", `SEFEL-presupuesto-${budget.id_presupuesto}.xlsx`, { widths: [42, 13, 15, 21, 21], merges: ["A1:E1"], freezeRows: 7 });
 }
 
 export const resourceTypeOrder = ["MATERIAL", "MANO_OBRA", "EQUIPO", "HERRAMIENTA"];
@@ -189,42 +196,32 @@ export const resourceTypeLabel = (type) => resourceTypeLabels[type] || "Otros re
 
 function apuRows(apu) {
   const rows = [
-    ["ANÁLISIS DE PRECIOS UNITARIOS"],
-    ["Partida", apu.nombre],
+    { values: ["ANÁLISIS DE PRECIOS UNITARIOS - SEFEL"], style: "title", height: 32 },
+    { values: ["Partida", apu.nombre], cellStyles: ["metaLabel", "metaValue"] },
+    { values: ["Unidad de análisis", apu.unidad || "un"], cellStyles: ["metaLabel", "metaValue"] },
     [],
-    ["Tipo de recurso", "Código", "Descripción", "Unidad", "Cantidad", "Precio unitario", "Subtotal"],
+    { values: ["Ítem", "Partida / recurso", "Unidad", "Rendimiento", "Cantidad", "P. unitario", "Sub-total"], style: "header", height: 30 },
   ];
+  let itemNo = 0;
   for (const type of resourceTypeOrder) {
     const items = apu.items.filter((item) => item.tipo === type);
     if (!items.length) continue;
-    rows.push([resourceTypeLabel(type)]);
+    rows.push({ values: [resourceTypeLabel(type), "", "", "", "", "", ""], style: "section", height: 24 });
     for (const item of items) {
-      rows.push([
-        "",
-        item.codigo,
-        item.descripcion,
-        item.unidad,
-        Number(item.cantidad),
-        Number(item.precio),
-        Number(item.cantidad) * Number(item.precio),
-      ]);
+      itemNo += 1;
+      rows.push({ values: [
+        `${itemNo}.0`, `${item.codigo} - ${item.descripcion}`, item.unidad, Number(item.cantidad), 1,
+        Number(item.precio), Number(item.cantidad) * Number(item.precio),
+      ], cellStyles: ["item", "item", "item", "quantity", "quantity", "numeric", "numeric"] });
     }
-    rows.push([
-      "",
-      "",
-      "Subtotal",
-      "",
-      "",
-      "",
-      items.reduce((sum, item) => sum + Number(item.cantidad) * Number(item.precio), 0),
-    ]);
+    rows.push({ values: ["", `Subtotal ${resourceTypeLabel(type)}`, "", "", "", "", items.reduce((sum, item) => sum + Number(item.cantidad) * Number(item.precio), 0)], cellStyles: ["subtotal", "subtotal", "subtotal", "subtotal", "subtotal", "subtotal", "subtotal"] });
   }
-  rows.push([], ["COSTO DIRECTO UNITARIO", "", "", "", "", "", Number(apu.costo_unitario)]);
+  rows.push([], { values: ["COSTO DIRECTO UNITARIO", "", "", "", "", "", Number(apu.costo_unitario)], cellStyles: ["total", "total", "total", "total", "total", "total", "total"] });
   return rows;
 }
 
 export function exportApuXlsx(apu) {
-  exportGridXlsx(apuRows(apu), "Análisis APU", `SEFEL-APU-${apu.id_apu}.xlsx`);
+  exportGridXlsx(apuRows(apu), "Análisis APU", `SEFEL-APU-${apu.id_apu}.xlsx`, { widths: [10, 46, 12, 15, 14, 19, 20], merges: ["A1:G1"], freezeRows: 5 });
 }
 
 function htmlEscape(value) {
