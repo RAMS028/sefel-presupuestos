@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import bcrypt from "bcryptjs";
 import pg from "pg";
 import { jsonBody, textField, numericField, positiveId, idList, isValidRut, validDate } from "./server/validation.mjs";
+import { startWeeklyBackupScheduler } from "./server/database-backups.mjs";
 
 const { Pool } = pg;
 // Rutas y límites de sesión centralizados para que desarrollo y producción compartan el mismo servidor.
@@ -30,9 +31,9 @@ const roleNames = {
 const roleId = Object.fromEntries(Object.entries(roleNames).map(([id, name]) => [name, Number(id)]));
 const resourcePrefixes = { MATERIAL: "MAT", MANO_OBRA: "MO", EQUIPO: "EQP", HERRAMIENTA: "HER" };
 const permissions = {
-  ADMINISTRADOR: ["dashboard", "resources", "apus", "budgets", "projects", "indicators", "audit", "users"],
-  ENCARGADO_PRESUPUESTOS: ["dashboard", "resources", "apus", "budgets", "indicators"],
-  JEFE_PROYECTO: ["dashboard", "projects", "indicators"],
+  ADMINISTRADOR: ["dashboard", "resources", "apus", "budgets", "parts", "projects", "indicators", "audit", "users"],
+  ENCARGADO_PRESUPUESTOS: ["dashboard", "resources", "apus", "budgets", "parts", "indicators"],
+  JEFE_PROYECTO: ["dashboard", "parts", "projects", "indicators"],
   GERENCIA: ["dashboard", "indicators"],
   SISTEMA: [],
 };
@@ -368,10 +369,12 @@ async function api(req, res, url) {
        COALESCE((SELECT SUM(pa.costo_presupuestado) FROM presupuesto b JOIN partida pa USING(id_presupuesto) WHERE b.id_proyecto=p.id_proyecto AND b.activo),0) AS presupuestado,
        COALESCE((SELECT SUM(cr.monto) FROM costo_real cr WHERE cr.id_proyecto=p.id_proyecto AND cr.estado='EJECUTADO'),0) AS real,
        p.avance_pct AS avance,p.ubicacion,
-       COALESCE((SELECT json_agg(json_build_object('id_partida',pa.id_partida,'descripcion',pa.descripcion,'unidad',pa.unidad,'cantidad',pa.cantidad,'costo_presupuestado',pa.costo_presupuestado,'id_presupuesto',pa.id_presupuesto) ORDER BY pa.id_partida)
-         FROM presupuesto b JOIN partida pa USING(id_presupuesto) WHERE b.id_proyecto=p.id_proyecto AND b.activo),'[]') AS partidas,
-       COALESCE((SELECT json_agg(json_build_object('id_costo',cr.id_costo,'descripcion',cr.descripcion,'tipo',cr.tipo,'categoria',cr.categoria,'estado',cr.estado,'monto',cr.monto,'fecha',cr.fecha,'id_partida',cr.id_partida,'partida',pa.descripcion,'presupuesto',b.id_presupuesto,'responsable',u.nombre) ORDER BY cr.fecha DESC,cr.id_costo DESC)
-         FROM costo_real cr JOIN usuario u USING(id_usuario) LEFT JOIN partida pa USING(id_partida) LEFT JOIN presupuesto b USING(id_presupuesto)
+        COALESCE((SELECT jsonb_agg(jsonb_build_object('id_partida',pa.id_partida,'id_partida_proyecto',NULL,'origen','PRESUPUESTO','descripcion',pa.descripcion,'unidad',pa.unidad,'cantidad',pa.cantidad,'costo_presupuestado',pa.costo_presupuestado,'id_presupuesto',pa.id_presupuesto) ORDER BY pa.id_partida)
+          FROM presupuesto b JOIN partida pa USING(id_presupuesto) WHERE b.id_proyecto=p.id_proyecto AND b.activo),'[]'::jsonb)
+        || COALESCE((SELECT jsonb_agg(jsonb_build_object('id_partida',NULL,'id_partida_proyecto',pp.id_partida_proyecto,'origen','PROYECTO','descripcion',pp.descripcion,'unidad',pp.unidad,'cantidad',NULL,'costo_presupuestado',NULL,'id_presupuesto',NULL) ORDER BY pp.descripcion)
+          FROM partida_proyecto pp WHERE pp.id_proyecto=p.id_proyecto AND pp.activo),'[]'::jsonb) AS partidas,
+        COALESCE((SELECT json_agg(json_build_object('id_costo',cr.id_costo,'descripcion',cr.descripcion,'tipo',cr.tipo,'categoria',cr.categoria,'estado',cr.estado,'monto',cr.monto,'fecha',cr.fecha,'id_partida',cr.id_partida,'id_partida_proyecto',cr.id_partida_proyecto,'partida',COALESCE(pa.descripcion,pp.descripcion),'presupuesto',b.id_presupuesto,'responsable',u.nombre) ORDER BY cr.fecha DESC,cr.id_costo DESC)
+          FROM costo_real cr JOIN usuario u USING(id_usuario) LEFT JOIN partida pa USING(id_partida) LEFT JOIN partida_proyecto pp USING(id_partida_proyecto) LEFT JOIN presupuesto b USING(id_presupuesto)
          WHERE cr.id_proyecto=p.id_proyecto),'[]') AS costos
        FROM proyecto p JOIN cliente c USING(id_cliente)
        WHERE p.activo AND ($1::boolean OR p.id_jefe=$2) ORDER BY p.id_proyecto DESC`,
@@ -380,6 +383,40 @@ async function api(req, res, url) {
     const projects = q.rows.map((p) => ({ ...p, desviacion: Number(p.real) - Number(p.presupuestado) * Number(p.avance) / 100 }));
     return send(res, 200, { projects });
   }
+   // Crea una partida de control vinculada al proyecto, independiente del presupuesto.
+   if (req.method === "POST" && path === "/api/parts") {
+     requireRole(user, "ADMINISTRADOR", "ENCARGADO_PRESUPUESTOS", "JEFE_PROYECTO");
+     const b = await jsonBody(req);
+     const projectId = positiveId(b.id_proyecto, "Proyecto");
+     const description = textField(b.descripcion, "Descripción de partida", 200);
+     const unit = textField(b.unidad || "un", "Unidad", 30);
+     const q = await pool.query(
+       `INSERT INTO partida_proyecto(id_proyecto,descripcion,unidad,id_usuario)
+        SELECT $1,$2,$3,$4 WHERE EXISTS(
+          SELECT 1 FROM proyecto p WHERE p.id_proyecto=$1 AND p.activo AND ($5::boolean OR p.id_jefe=$4)
+        ) RETURNING id_partida_proyecto`,
+       [projectId, description, unit, user.id, user.rol !== "JEFE_PROYECTO"],
+     );
+     if (!q.rowCount) return send(res, 400, { error: "Proyecto no válido o fuera de tu asignación." });
+     await audit(user.id, "ALTA", "partida_proyecto", q.rows[0].id_partida_proyecto, `${description} (${unit})`);
+     return send(res, 201, { id_partida_proyecto: q.rows[0].id_partida_proyecto });
+   }
+   // Archiva una partida propia sin borrar costos ni su referencia histórica.
+   const partMatch = path.match(/^\/api\/parts\/(\d+)$/);
+   if (req.method === "DELETE" && partMatch) {
+     requireRole(user, "ADMINISTRADOR", "ENCARGADO_PRESUPUESTOS", "JEFE_PROYECTO");
+     const partId = positiveId(partMatch[1], "Partida");
+     const q = await pool.query(
+       `UPDATE partida_proyecto pp SET activo=FALSE
+        FROM proyecto p WHERE pp.id_partida_proyecto=$1 AND pp.id_proyecto=p.id_proyecto AND pp.activo
+          AND p.activo AND ($2::boolean OR p.id_jefe=$3)
+        RETURNING pp.id_partida_proyecto,pp.descripcion`,
+       [partId, user.rol !== "JEFE_PROYECTO", user.id],
+     );
+     if (!q.rowCount) return send(res, 404, { error: "No se encontró una partida activa que puedas archivar." });
+     await audit(user.id, "BAJA", "partida_proyecto", q.rows[0].id_partida_proyecto, q.rows[0].descripcion);
+     return send(res, 200, { ok: true });
+   }
   // Crea o reutiliza el cliente por RUT y luego vincula el proyecto a su jefe.
   if (req.method === "POST" && path === "/api/projects") {
     requireRole(user, "ADMINISTRADOR", "JEFE_PROYECTO");
@@ -468,14 +505,18 @@ async function api(req, res, url) {
     const description = textField(b.descripcion ?? "", "Descripción", 200, { required: false });
     if (!["COMPRA","EJECUCION"].includes(kind) || !["DIRECTO","INDIRECTO"].includes(category) || !["COMPROMETIDO","EJECUTADO"].includes(state)) return send(res, 400, { error: "Tipo, categoría o estado de costo no válido." });
     const partidaId = b.id_partida ? positiveId(b.id_partida, "Partida") : null;
-    if (category === "DIRECTO" && !partidaId) return send(res, 400, { error: "Un costo directo debe asociarse a una partida." });
+    const projectPartId = b.id_partida_proyecto ? positiveId(b.id_partida_proyecto, "Partida de proyecto") : null;
+    if (partidaId && projectPartId) return send(res, 400, { error: "Selecciona solo una partida." });
+    if (category === "DIRECTO" && !partidaId && !projectPartId) return send(res, 400, { error: "Un costo directo debe asociarse a una partida." });
     const q = await pool.query(
-      `INSERT INTO costo_real(id_proyecto,id_partida,id_usuario,tipo,categoria,estado,monto,descripcion,fecha)
-       SELECT $1,$2,$3,$4,$5,$6,$7,$8,COALESCE($9::date,CURRENT_DATE)
-       WHERE EXISTS(SELECT 1 FROM proyecto p WHERE p.id_proyecto=$1 AND p.activo AND ($10::boolean OR p.id_jefe=$3))
-         AND ($2::int IS NULL OR EXISTS(SELECT 1 FROM partida pa JOIN presupuesto b USING(id_presupuesto) WHERE pa.id_partida=$2 AND b.id_proyecto=$1 AND b.activo))
+      `INSERT INTO costo_real(id_proyecto,id_partida,id_partida_proyecto,id_usuario,tipo,categoria,estado,monto,descripcion,fecha)
+       SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,COALESCE($10::date,CURRENT_DATE)
+       WHERE EXISTS(SELECT 1 FROM proyecto p WHERE p.id_proyecto=$1 AND p.activo AND ($11::boolean OR p.id_jefe=$4))
+         AND (($2::int IS NOT NULL AND EXISTS(SELECT 1 FROM partida pa JOIN presupuesto b USING(id_presupuesto) WHERE pa.id_partida=$2 AND b.id_proyecto=$1 AND b.activo))
+           OR ($3::int IS NOT NULL AND EXISTS(SELECT 1 FROM partida_proyecto pp WHERE pp.id_partida_proyecto=$3 AND pp.id_proyecto=$1 AND pp.activo))
+           OR ($2::int IS NULL AND $3::int IS NULL AND $6='INDIRECTO'))
        RETURNING id_costo`,
-      [id, partidaId, user.id, kind, category, state, amount, description || null, b.fecha ? validDate(b.fecha) : null, user.rol === "ADMINISTRADOR"],
+      [id, partidaId, projectPartId, user.id, kind, category, state, amount, description || null, b.fecha ? validDate(b.fecha) : null, user.rol === "ADMINISTRADOR"],
     );
     if (!q.rowCount) return send(res, 400, { error: "Proyecto o partida no válidos." });
     await audit(user.id, "ALTA", "costo_real", q.rows[0].id_costo, `${kind} ${amount}`);
@@ -679,6 +720,10 @@ const server = http.createServer(async (req, res) => {
 });
 
 // Cierra servidor y conexiones PostgreSQL de forma ordenada al detener el proceso.
-server.listen(PORT, HOST, () => console.log(`SEFEL web disponible en http://${HOST}:${PORT}`));
-process.on("SIGINT", async () => { server.close(); await pool.end(); process.exit(0); });
-process.on("SIGTERM", async () => { server.close(); await pool.end(); process.exit(0); });
+let stopBackupScheduler = () => {};
+server.listen(PORT, HOST, () => {
+  console.log(`SEFEL web disponible en http://${HOST}:${PORT}`);
+  stopBackupScheduler = startWeeklyBackupScheduler();
+});
+process.on("SIGINT", async () => { stopBackupScheduler(); server.close(); await pool.end(); process.exit(0); });
+process.on("SIGTERM", async () => { stopBackupScheduler(); server.close(); await pool.end(); process.exit(0); });

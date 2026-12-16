@@ -84,6 +84,18 @@ CREATE TABLE proyecto (
                CHECK (estado IN ('PRESUPUESTO','EN_EJECUCION','CERRADO'))
 );
 
+-- Partidas de control independientes del presupuesto para permitir registrar
+-- costos directos desde la etapa inicial de cada proyecto.
+CREATE TABLE partida_proyecto (
+  id_partida_proyecto SERIAL PRIMARY KEY,
+  id_proyecto INTEGER NOT NULL REFERENCES proyecto(id_proyecto),
+  descripcion VARCHAR(200) NOT NULL,
+  unidad VARCHAR(30) NOT NULL DEFAULT 'un',
+  activo BOOLEAN NOT NULL DEFAULT TRUE,
+  id_usuario INTEGER NOT NULL REFERENCES usuario(id_usuario),
+  creada_en TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- Encabezado del presupuesto y sus partidas calculadas desde APU.
 CREATE TABLE presupuesto (
   id_presupuesto  SERIAL         PRIMARY KEY,
@@ -110,6 +122,7 @@ CREATE TABLE costo_real (
   id_costo     SERIAL         PRIMARY KEY,
   id_proyecto  INTEGER        NOT NULL REFERENCES proyecto(id_proyecto),
   id_partida   INTEGER        REFERENCES partida(id_partida),
+  id_partida_proyecto INTEGER REFERENCES partida_proyecto(id_partida_proyecto),
   id_usuario   INTEGER        NOT NULL REFERENCES usuario(id_usuario),
   tipo         VARCHAR(10)    NOT NULL CHECK (tipo IN ('EJECUCION','COMPRA')),
   categoria    VARCHAR(10)    NOT NULL CHECK (categoria IN ('DIRECTO','INDIRECTO')),
@@ -118,7 +131,10 @@ CREATE TABLE costo_real (
   descripcion  VARCHAR(200),
   fecha        DATE           NOT NULL DEFAULT CURRENT_DATE,
   -- Un costo indirecto puede no tener partida; uno directo siempre la tiene (HU-07)
-  CHECK (categoria = 'INDIRECTO' OR id_partida IS NOT NULL)
+  CONSTRAINT ck_costo_real_partida_directa
+    CHECK (categoria = 'INDIRECTO' OR id_partida IS NOT NULL OR id_partida_proyecto IS NOT NULL),
+  CONSTRAINT ck_costo_real_una_partida
+    CHECK (id_partida IS NULL OR id_partida_proyecto IS NULL)
 );
 
 -- Historial de solo inserción (RNF-03)
@@ -140,5 +156,6 @@ CREATE TRIGGER trg_auditoria_inmutable
 CREATE INDEX idx_recurso_descripcion ON recurso (lower(descripcion));
 CREATE INDEX idx_historial_recurso   ON historial_precio (id_recurso, fecha);
 CREATE INDEX idx_partida_presupuesto ON partida (id_presupuesto);
+CREATE INDEX idx_partida_proyecto_activa ON partida_proyecto (id_proyecto, activo);
 CREATE INDEX idx_costo_proyecto      ON costo_real (id_proyecto, estado);
 CREATE INDEX idx_auditoria_fecha     ON auditoria (fecha);

@@ -1,4 +1,4 @@
-// Validaci?n de datos recibidos por la API.
+// Validación de datos recibidos por la API.
 export async function jsonBody(req) {
   const chunks = [];
   let size = 0;

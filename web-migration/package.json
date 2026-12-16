@@ -1,6 +1,6 @@
 {
   "name": "sefel-web",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
   "engines": { "node": ">=20.19" },
@@ -10,7 +10,8 @@
     "start": "node --env-file=.env server.mjs",
     "db:setup": "node --env-file=.env scripts/setup-database.mjs",
     "admin:create": "node --env-file=.env scripts/create-admin.mjs",
-    "seed:demo": "node --env-file=.env scripts/seed-demo.mjs"
+    "seed:demo": "node --env-file=.env scripts/seed-demo.mjs",
+    "db:backup": "node --env-file=.env scripts/backup-database.mjs"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

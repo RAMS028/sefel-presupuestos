@@ -18,8 +18,8 @@ import "./styles.css";
 // Rutas visibles del menú; App las filtra según los permisos que devuelve el servidor.
 const nav = [
   ["dashboard", "Resumen", "01"], ["resources", "Recursos y precios", "02"],
-  ["apus", "Análisis APU", "03"], ["budgets", "Presupuestos", "04"],
-  ["projects", "Costos de proyecto", "05"], ["indicators", "Indicadores", "06"], ["audit", "Auditoría", "07"], ["users", "Crear usuario", "08"],
+  ["apus", "Análisis APU", "03"], ["budgets", "Presupuestos", "04"], ["parts", "Partidas", "05"],
+  ["projects", "Costos de proyecto", "06"], ["indicators", "Indicadores", "07"], ["audit", "Auditoría", "08"], ["users", "Crear usuario", "09"],
 ];
 const roleTitle = {
   ADMINISTRADOR: "Administrador", ENCARGADO_PRESUPUESTOS: "Encargado de presupuestos",
@@ -67,6 +67,7 @@ function App() {
         {page === "resources" && <Resources notify={setNotice} />}
         {page === "apus" && <Apus notify={setNotice} />}
         {page === "budgets" && <Budgets notify={setNotice} />}
+        {page === "parts" && <Parts notify={setNotice} />}
         {page === "projects" && <Projects user={user} notify={setNotice} />}
         {page === "indicators" && <Indicators notify={setNotice} />}
         {page === "audit" && <Audit notify={setNotice} />}
@@ -117,7 +118,7 @@ function Dashboard({ go, user, notify }) {
   return <><PageHeading eyebrow="VISTA GENERAL" title="Resumen de obra" description="Un vistazo al presupuesto y los costos registrados." action={<span className="tag">{projects.length} PROYECTO{projects.length === 1 ? "" : "S"}</span>} />
     <div className="metrics"><Metric label="PROYECTOS ACTIVOS" value={loading ? "…" : projects.filter((p) => p.estado !== "CERRADO").length} note="En cartera, sin cerrar" /><Metric label="PRESUPUESTO" value={clp(budget)} note="Total presupuestado" /><Metric label="COSTO REAL" value={clp(actual)} note="Costos ejecutados" dark /><Metric label="DIFERENCIA" value={signedClp(budget - actual)} note={budget >= actual ? "Ahorro frente al costo real" : "Pérdida sobre presupuesto"} accent={actual > budget} positive={budget >= actual} /></div>
     <div className="two-col"><Panel title="Proyectos recientes" action={<button className="text-button" onClick={() => go("projects")}>Ver proyectos →</button>}>{loading ? <Empty text="Cargando información…" /> : projects.length ? <div className="table-wrap"><table><thead><tr><th>Proyecto</th><th>Cliente</th><th>Estado</th><th className="numeric">Presupuesto</th><th className="numeric">Costo real</th></tr></thead><tbody>{projects.slice(0, 6).map((p) => <tr key={p.id_proyecto}><td><b>{p.nombre}</b><small>{p.ubicacion || "Sin ubicación"}</small></td><td>{p.cliente}</td><td><span className="badge">{p.estado.replaceAll("_", " ")}</span></td><td className="numeric">{clp(p.presupuestado)}</td><td className="numeric">{clp(p.real)}</td></tr>)}</tbody></table></div> : <Empty text="Crea un proyecto para comenzar." />}</Panel>
-      <Panel title="Accesos rápidos"><div className="quick-actions">{[["resources","02","Administrar recursos","Catálogo y precios vigentes"],["apus","03","Análisis APU","Crear y revisar análisis"],["budgets","04","Crear presupuesto","Usa las APU registradas"],["projects","05","Proyectos","Avance y costos reales"],["indicators","06","Ver indicadores","Desviación por proyecto"],["audit","07","Auditoría","Revisar actividad del sistema"],["users","08","Crear usuario","Administrar cuentas y roles"]].filter(([key]) => user.permissions.includes(key)).map(([key,number,title,description]) => <button key={key} onClick={() => go(key)}><span>{number}</span><b>{title}</b><small>{description}</small></button>)}</div></Panel></div>
+      <Panel title="Accesos rápidos"><div className="quick-actions">{[["resources","02","Administrar recursos","Catálogo y precios vigentes"],["apus","03","Análisis APU","Crear y revisar análisis"],["budgets","04","Crear presupuesto","Usa las APU registradas"],["parts","05","Partidas de proyecto","Crear partidas para asociar costos"],["projects","06","Proyectos","Avance y costos reales"],["indicators","07","Ver indicadores","Desviación por proyecto"],["audit","08","Auditoría","Revisar actividad del sistema"],["users","09","Crear usuario","Administrar cuentas y roles"]].filter(([key]) => user.permissions.includes(key)).map(([key,number,title,description]) => <button key={key} onClick={() => go(key)}><span>{number}</span><b>{title}</b><small>{description}</small></button>)}</div></Panel></div>
   </>;
 }
 
@@ -275,7 +276,7 @@ function Projects({ user, notify }) {
   const [selected, setSelected] = useState(null);
   const [selectedIds, setSelectedIds] = useState([]);
   const [form, setForm] = useState({ nombre: "", cliente: "", rut: "", ubicacion: "", avance: "0" });
-  const [cost, setCost] = useState({ tipo: "COMPRA", categoria: "DIRECTO", estado: "EJECUTADO", id_partida: "", monto: "", descripcion: "", fecha: today() });
+  const [cost, setCost] = useState({ tipo: "COMPRA", categoria: "DIRECTO", estado: "EJECUTADO", partida_ref: "", monto: "", descripcion: "", fecha: today() });
   const canCreate = ["ADMINISTRADOR", "JEFE_PROYECTO"].includes(user.rol);
   const canDelete = canCreate;
   const load = () => request("/projects").then((d) => { setProjects(d.projects); setSelected((current) => current ? d.projects.find((x) => x.id_proyecto === current.id_proyecto) || null : null); }).catch((e) => notify({ kind: "error", text: e.message }));
@@ -287,7 +288,7 @@ function Projects({ user, notify }) {
     catch (e) { notify({ kind: "error", text: e.message }); }
   }
   async function updateAdvance() { const value = window.prompt("Avance físico del proyecto (0 a 100):", selected.avance || 0); if (value === null) return; try { await request(`/projects/${selected.id_proyecto}/progress`, { method: "PATCH", body: { avance: Number(value) } }); notify({ kind: "success", text: "Avance actualizado." }); await load(); } catch (err) { notify({ kind: "error", text: err.message }); } }
-  async function addCost(e) { e.preventDefault(); if (cost.categoria === "DIRECTO" && !cost.id_partida) { notify({ kind: "error", text: "Selecciona una partida para el costo directo." }); return; } try { await request(`/projects/${selected.id_proyecto}/costs`, { method: "POST", body: { ...cost, id_partida: cost.id_partida || null, monto: Number(cost.monto) } }); setCost({ ...cost, monto: "", descripcion: "" }); notify({ kind: "success", text: "Costo registrado." }); await load(); } catch (err) { notify({ kind: "error", text: err.message }); } }
+  async function addCost(e) { e.preventDefault(); if (cost.categoria === "DIRECTO" && !cost.partida_ref) { notify({ kind: "error", text: "Selecciona una partida para el costo directo." }); return; } try { const [source, rawId] = cost.partida_ref.split(":"); const { partida_ref, ...fields } = cost; await request(`/projects/${selected.id_proyecto}/costs`, { method: "POST", body: { ...fields, id_partida: source === "PRESUPUESTO" ? Number(rawId) : null, id_partida_proyecto: source === "PROYECTO" ? Number(rawId) : null, monto: Number(cost.monto) } }); setCost({ ...cost, partida_ref: "", monto: "", descripcion: "" }); notify({ kind: "success", text: "Costo registrado." }); await load(); } catch (err) { notify({ kind: "error", text: err.message }); } }
   async function markCostExecuted(item) { if (!window.confirm(`¿Marcar como ejecutado el costo de ${clp(item.monto)}?`)) return; try { await request(`/projects/${selected.id_proyecto}/costs/${item.id_costo}/state`, { method: "PATCH", body: { estado: "EJECUTADO" } }); notify({ kind: "success", text: "Costo actualizado a ejecutado." }); await load(); } catch (err) { notify({ kind: "error", text: err.message }); } }
   const allSelected = projects.length > 0 && projects.every((p) => selectedIds.includes(p.id_proyecto));
   const totalCost = selected?.costos?.filter((c) => c.estado === "EJECUTADO").reduce((s, c) => s + Number(c.monto), 0) || 0;
@@ -306,11 +307,57 @@ function Projects({ user, notify }) {
         <div className="metrics compact"><Metric label="CLIENTE" value={selected.cliente} note={selected.ubicacion || "Sin ubicación"} /><Metric label="AVANCE ACTUAL" value={`${Number(selected.avance || 0)}%`} note={selected.estado.replaceAll("_", " ")} dark /><Metric label="PRESUPUESTO" value={clp(selected.presupuestado)} /><Metric label="COSTO REAL" value={clp(totalCost)} dark /></div>
         <div className="project-progress-large"><div><b>Avance físico actual</b><strong>{Number(selected.avance || 0)}%</strong></div><div className="progress"><i style={{ width: `${Math.max(0, Math.min(100, Number(selected.avance || 0)))}%` }} /></div></div>
         <Metric label="DIFERENCIA AL AVANCE" value={signedClp(expectedSpend - totalCost)} note={totalCost > expectedSpend ? "Pérdida sobre el avance esperado" : "Ahorro frente al avance esperado"} accent={totalCost > expectedSpend} positive={totalCost <= expectedSpend} />
-        <h4 className="subheading">PARTIDAS DISPONIBLES</h4>{selected.partidas.length ? <div className="table-wrap"><table><thead><tr><th>Partida</th><th>Unidad</th><th className="numeric">Presupuesto</th></tr></thead><tbody>{selected.partidas.map((x) => <tr key={x.id_partida}><td>{x.descripcion}</td><td>{x.unidad}</td><td className="numeric">{clp(x.costo_presupuestado)}</td></tr>)}</tbody></table></div> : <Empty text="Crea un presupuesto para habilitar partidas y registrar costos directos." />}
+        <h4 className="subheading">PARTIDAS DISPONIBLES</h4>{selected.partidas.length ? <div className="table-wrap"><table><thead><tr><th>Partida</th><th>Origen</th><th>Unidad</th><th className="numeric">Presupuesto</th></tr></thead><tbody>{selected.partidas.map((x) => <tr key={`${x.origen}:${x.id_partida || x.id_partida_proyecto}`}><td>{x.descripcion}</td><td>{x.origen === "PROYECTO" ? "Proyecto" : `Presupuesto #${x.id_presupuesto}`}</td><td>{x.unidad}</td><td className="numeric">{x.costo_presupuestado == null ? "—" : clp(x.costo_presupuestado)}</td></tr>)}</tbody></table></div> : <Empty text="Crea una partida desde el menú Partidas o agrégala a un presupuesto." />}
         <h4 className="subheading">COSTOS REALES Y COMPROMETIDOS</h4>{selected.costos?.length ? <div className="cost-details-list">{selected.costos.map((c) => <details className="cost-detail" key={c.id_costo}><summary><span><b>{c.descripcion || (c.tipo === "COMPRA" ? "Compra" : "Ejecución")}</b><small>{c.fecha} · {c.estado === "COMPROMETIDO" ? "Comprometido" : "Ejecutado"}</small></span><strong>{clp(c.monto)}</strong></summary><div className="cost-detail-body"><div><small>Tipo</small><b>{c.tipo === "COMPRA" ? "Compra" : "Ejecución"}</b></div><div><small>Categoría</small><b>{c.categoria === "DIRECTO" ? "Directo" : "Indirecto"}</b></div><div><small>Partida</small><b>{c.partida || "Sin partida asociada"}</b></div><div><small>Presupuesto</small><b>{c.presupuesto ? `#${c.presupuesto}` : "Sin presupuesto vinculado"}</b></div><div><small>Responsable</small><b>{c.responsable || "No indicado"}</b></div><div><small>Estado</small><b><span className={`badge ${c.estado === "EJECUTADO" ? "cost-status-done" : "cost-status-pending"}`}>{c.estado === "COMPROMETIDO" ? "Comprometido" : "Ejecutado"}</span></b></div>{c.estado === "COMPROMETIDO" && canCreate && <button className="small-button cost-execute" onClick={() => markCostExecuted(c)}>Pasar a ejecutado</button>}</div></details>)}</div> : <Empty text="Aún no hay costos registrados." />}
       </Panel>
-      {canCreate && <Panel title="Registrar costo real"><form className="form-grid" onSubmit={addCost}><label>Tipo<select value={cost.tipo} onChange={(e) => setCost({ ...cost, tipo: e.target.value })}><option value="COMPRA">Compra</option><option value="EJECUCION">Ejecución</option></select></label><label>Categoría<select value={cost.categoria} onChange={(e) => setCost({ ...cost, categoria: e.target.value, id_partida: e.target.value === "INDIRECTO" ? "" : cost.id_partida })}><option value="DIRECTO">Directo</option><option value="INDIRECTO">Indirecto</option></select></label><label>Estado<select value={cost.estado} onChange={(e) => setCost({ ...cost, estado: e.target.value })}><option value="EJECUTADO">Ejecutado</option><option value="COMPROMETIDO">Comprometido</option></select></label><label>Fecha<input type="date" value={cost.fecha} onChange={(e) => setCost({ ...cost, fecha: e.target.value })} /></label>{cost.categoria === "DIRECTO" && <label className="span-two">Partida<select value={cost.id_partida} onChange={(e) => setCost({ ...cost, id_partida: e.target.value })} required><option value="">Seleccionar partida</option>{selected.partidas.map((p) => <option key={p.id_partida} value={p.id_partida}>{p.descripcion}</option>)}</select></label>}<label className="span-two">Descripción<input maxLength="200" value={cost.descripcion} onChange={(e) => setCost({ ...cost, descripcion: e.target.value })} required /></label><label className="span-two">Monto CLP<input type="number" min="1" max="99999999999999.99" step="0.01" value={cost.monto} onChange={(e) => setCost({ ...cost, monto: e.target.value })} required /></label><div className="span-two"><Button type="submit">Guardar costo</Button></div></form></Panel>}
+      {canCreate && <Panel title="Registrar costo real"><form className="form-grid" onSubmit={addCost}><label>Tipo<select value={cost.tipo} onChange={(e) => setCost({ ...cost, tipo: e.target.value })}><option value="COMPRA">Compra</option><option value="EJECUCION">Ejecución</option></select></label><label>Categoría<select value={cost.categoria} onChange={(e) => setCost({ ...cost, categoria: e.target.value, partida_ref: e.target.value === "INDIRECTO" ? "" : cost.partida_ref })}><option value="DIRECTO">Directo</option><option value="INDIRECTO">Indirecto</option></select></label><label>Estado<select value={cost.estado} onChange={(e) => setCost({ ...cost, estado: e.target.value })}><option value="EJECUTADO">Ejecutado</option><option value="COMPROMETIDO">Comprometido</option></select></label><label>Fecha<input type="date" value={cost.fecha} onChange={(e) => setCost({ ...cost, fecha: e.target.value })} /></label>{cost.categoria === "DIRECTO" && <label className="span-two">Partida<select value={cost.partida_ref} onChange={(e) => setCost({ ...cost, partida_ref: e.target.value })} required><option value="">Seleccionar partida</option>{selected.partidas.map((p) => { const ref = p.origen === "PROYECTO" ? `PROYECTO:${p.id_partida_proyecto}` : `PRESUPUESTO:${p.id_partida}`; return <option key={ref} value={ref}>{p.descripcion} · {p.origen === "PROYECTO" ? "Partida del proyecto" : `Presupuesto #${p.id_presupuesto}`}</option>; })}</select><small className="field-hint">También puedes crear partidas propias desde el menú Partidas.</small></label>}<label className="span-two">Descripción<input maxLength="200" value={cost.descripcion} onChange={(e) => setCost({ ...cost, descripcion: e.target.value })} required /></label><label className="span-two">Monto CLP<input type="number" min="1" max="99999999999999.99" step="0.01" value={cost.monto} onChange={(e) => setCost({ ...cost, monto: e.target.value })} required /></label><div className="span-two"><Button type="submit">Guardar costo</Button></div></form></Panel>}
     </div></Modal>}
+  </>;
+}
+
+// Mantiene partidas de control del proyecto separadas de las líneas de presupuesto.
+function Parts({ notify }) {
+  const [projects, setProjects] = useState([]);
+  const [projectId, setProjectId] = useState("");
+  const [form, setForm] = useState({ descripcion: "", unidad: "un" });
+  const selected = projects.find((p) => String(p.id_proyecto) === String(projectId));
+  const load = () => request("/projects").then((d) => {
+    setProjects(d.projects);
+    setProjectId((old) => d.projects.some((p) => String(p.id_proyecto) === String(old)) ? old : String(d.projects[0]?.id_proyecto || ""));
+  }).catch((e) => notify({ kind: "error", text: e.message }));
+  useEffect(() => { load(); }, []);
+
+  async function add(e) {
+    e.preventDefault();
+    try {
+      await request("/parts", { method: "POST", body: { id_proyecto: Number(projectId), ...form } });
+      setForm({ descripcion: "", unidad: "un" });
+      notify({ kind: "success", text: "Partida creada y disponible para registrar costos directos." });
+      await load();
+    } catch (err) { notify({ kind: "error", text: err.message }); }
+  }
+
+  async function archive(part) {
+    if (!window.confirm(`¿Archivar la partida “${part.descripcion}”? Los costos ya registrados conservarán su referencia.`)) return;
+    try {
+      await request(`/parts/${part.id_partida_proyecto}`, { method: "DELETE" });
+      notify({ kind: "success", text: "Partida archivada." });
+      await load();
+    } catch (err) { notify({ kind: "error", text: err.message }); }
+  }
+
+  return <><PageHeading eyebrow="CATÁLOGO DE OBRA" title="Partidas" description="Crea partidas de control para asociar costos directos, aunque el proyecto todavía no tenga presupuesto." />
+    <div className="split-layout">
+      <Panel title="Crear partida de proyecto"><form className="form-grid" onSubmit={add}>
+        <label className="span-two">Proyecto<select value={projectId} onChange={(e) => setProjectId(e.target.value)} required><option value="">Seleccionar proyecto</option>{projects.map((p) => <option key={p.id_proyecto} value={p.id_proyecto}>{p.nombre} · {p.cliente}</option>)}</select></label>
+        <label className="span-two">Nombre de la partida<input maxLength={200} value={form.descripcion} onChange={(e) => setForm({ ...form, descripcion: e.target.value })} placeholder="Ej.: Instalaciones eléctricas" required /></label>
+        <label>Unidad<input maxLength={30} value={form.unidad} onChange={(e) => setForm({ ...form, unidad: e.target.value })} placeholder="un, m², m³…" required /></label>
+        <div className="span-two"><Button type="submit" disabled={!projectId}>Crear partida</Button></div>
+      </form><small className="field-hint">Las partidas creadas aquí sirven para clasificar costos del proyecto; no modifican el presupuesto.</small></Panel>
+      <Panel title={selected ? `Partidas de ${selected.nombre}` : "Partidas del proyecto"}>
+        {selected?.partidas?.length ? <div className="table-wrap"><table><thead><tr><th>Partida</th><th>Origen</th><th>Unidad</th><th>Presupuesto</th><th></th></tr></thead><tbody>{selected.partidas.map((part) => <tr key={`${part.origen}:${part.id_partida || part.id_partida_proyecto}`}><td>{part.descripcion}</td><td>{part.origen === "PROYECTO" ? "Proyecto" : `Presupuesto #${part.id_presupuesto}`}</td><td>{part.unidad}</td><td>{part.costo_presupuestado == null ? "—" : clp(part.costo_presupuestado)}</td><td>{part.origen === "PROYECTO" && <button type="button" className="small-button danger-button" onClick={() => archive(part)}>Archivar</button>}</td></tr>)}</tbody></table></div> : <Empty text="Este proyecto aún no tiene partidas. Crea una para habilitar el registro de costos directos." />}
+      </Panel>
+    </div>
   </>;
 }
 

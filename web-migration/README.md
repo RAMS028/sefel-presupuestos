@@ -68,4 +68,14 @@ En el detalle de cada proyecto puedes desplegar el costo para ver su tipo, categ
 
 Los recursos, APU y proyectos también se archivan en vez de borrarse físicamente. Así se mantienen las referencias que usan los presupuestos y costos anteriores. Los precios deben ser mayores que cero. Las unidades incluyen sugerencias y aceptan valores personalizados.
 
+## Partidas para costos directos
+
+El menú **Partidas** permite crear partidas de control asociadas a un proyecto, aunque todavía no tenga un presupuesto. Después, al registrar un costo directo, se puede seleccionar una partida del menú o una partida incluida en un presupuesto. Las partidas archivadas no se ofrecen para costos nuevos y las referencias de costos existentes se conservan.
+
+## Respaldos semanales de PostgreSQL
+
+El servidor crea un respaldo local en formato PostgreSQL custom al iniciar si todavía no hay uno, y programa el siguiente cada siete días. Si el servidor estuvo detenido y venció el intervalo, crea el respaldo pendiente al volver a iniciar. Requiere que `pg_dump` esté instalado y disponible en `PATH`; si está en otra ubicación, configura `PG_DUMP_PATH` en `.env`. Se conservan los últimos 12 respaldos por defecto. Ajusta `BACKUP_INTERVAL_DAYS`, `BACKUP_RETENTION` y `BACKUP_DIR` según la política de SEFEL.
+
+También se puede crear un respaldo manual con `npm run db:backup`. Para comprobar una restauración, crea una base descartable y ejecuta `pg_restore --no-owner -d NOMBRE_BASE archivo.dump`; no restaures sobre la base de producción para una verificación. Los respaldos contienen datos de la empresa: restringe el acceso a la carpeta y cópialos a un almacenamiento seguro definido por SEFEL.
+
 La aplicación guarda las contraseñas de usuario con hash y limita los intentos de inicio de sesión. Para usarla desde otros equipos o publicarla en Internet, configura un servidor seguro con HTTPS; no expongas PostgreSQL directamente a Internet.
